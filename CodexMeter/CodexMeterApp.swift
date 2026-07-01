@@ -9,9 +9,19 @@ import SwiftUI
 
 @main
 struct CodexMeterApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        Settings {
+            EmptyView()
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings...") {
+                    appDelegate.openSettingsFromCommand()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
         }
     }
 }

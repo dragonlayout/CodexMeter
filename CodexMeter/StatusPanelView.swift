@@ -63,11 +63,12 @@ struct StatusPanelView: View {
             Spacer()
 
             Button {
-                appCoordinator.refreshLocalState()
+                appCoordinator.refreshQuotaState()
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
+            .disabled(appCoordinator.isRefreshingQuota)
             .help("Refresh")
 
             Button {
@@ -76,7 +77,7 @@ struct StatusPanelView: View {
                 Image(systemName: "key.viewfinder")
             }
             .buttonStyle(.borderless)
-            .disabled(accountStore.activeAccount == nil || appCoordinator.isRefreshingToken)
+            .disabled(accountStore.activeAccount?.kind != .chatgptOAuth || appCoordinator.isRefreshingToken)
             .help("Refresh token")
 
             Button {

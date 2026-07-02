@@ -79,7 +79,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func refresh() {
-        appCoordinator.refreshLocalState()
+        appCoordinator.refreshQuotaState()
     }
 
     @objc private func openSettings() {

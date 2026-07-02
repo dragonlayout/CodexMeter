@@ -45,21 +45,21 @@ enum JSONValue: Codable, Equatable {
         }
     }
 
-    var stringValue: String? {
+    nonisolated var stringValue: String? {
         guard case .string(let value) = self else {
             return nil
         }
         return value
     }
 
-    var objectValue: [String: JSONValue]? {
+    nonisolated var objectValue: [String: JSONValue]? {
         guard case .object(let value) = self else {
             return nil
         }
         return value
     }
 
-    func value(at path: [String]) -> JSONValue? {
+    nonisolated func value(at path: [String]) -> JSONValue? {
         var current = self
 
         for key in path {

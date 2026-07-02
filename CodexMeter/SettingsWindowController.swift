@@ -3,18 +3,28 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class SettingsWindowController: NSObject, NSWindowDelegate {
+final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
+    static let windowIdentifier = "codexmeter-settings-window"
+
+    private enum ToolbarID {
+        static let toolbar = "codexmeter-settings-toolbar"
+        static let sidebarSeparator = NSToolbarItem.Identifier("codexmeter-settings-sidebar-separator")
+    }
+
     private let appCoordinator: AppCoordinator
     private let viewState = SettingsViewState()
     private var window: NSWindow?
-    private var titleObservation: AnyCancellable?
+    private weak var splitViewController: SettingsSplitViewController?
+    private var pageTitleObservation: AnyCancellable?
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         super.init()
 
-        titleObservation = viewState.$selectedPage.sink { [weak self] page in
-            self?.window?.title = page.rawValue
+        pageTitleObservation = viewState.$selectedPage.sink { [weak self] page in
+            Task { @MainActor [weak self] in
+                self?.updateWindowTitle(page.rawValue)
+            }
         }
     }
 
@@ -28,30 +38,107 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             appCoordinator: appCoordinator,
             viewState: viewState
         )
+        self.splitViewController = splitViewController
+
         let newWindow = NSWindow(contentViewController: splitViewController)
         newWindow.title = viewState.selectedPage.rawValue
-        newWindow.identifier = NSUserInterfaceItemIdentifier("codexmeter-settings-window")
+        newWindow.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
         newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         newWindow.titleVisibility = .visible
         newWindow.titlebarAppearsTransparent = false
+        newWindow.toolbar = makeToolbar()
+        newWindow.toolbarStyle = .unified
         newWindow.isMovableByWindowBackground = true
         newWindow.collectionBehavior.insert(.moveToActiveSpace)
-        newWindow.minSize = NSSize(width: 660, height: 500)
-        newWindow.setContentSize(NSSize(width: 760, height: 600))
+        newWindow.minSize = NSSize(width: 600, height: 480)
+        newWindow.setContentSize(NSSize(width: 650, height: 580))
         newWindow.center()
         newWindow.delegate = self
         newWindow.isReleasedWhenClosed = false
+
         window = newWindow
+
         bringToFront(newWindow)
     }
 
-    func windowWillClose(_ notification: Notification) {
+    func hide() {
+        window?.close()
         window = nil
     }
 
+    func windowWillClose(_ notification: Notification) {
+        splitViewController = nil
+        window = nil
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [
+            ToolbarID.sidebarSeparator,
+            .flexibleSpace
+        ]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar) + [.space]
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar,
+        itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        switch itemIdentifier {
+        case ToolbarID.sidebarSeparator:
+            return trackingSeparatorToolbarItem(identifier: itemIdentifier, dividerIndex: 0)
+
+        default:
+            return nil
+        }
+    }
+
     private func bringToFront(_ window: NSWindow) {
+        window.collectionBehavior.insert(.moveToActiveSpace)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let frontmostApplication = NSWorkspace.shared.frontmostApplication else {
+                NSRunningApplication.current.activate()
+                return
+            }
+
+            NSRunningApplication.current.activate(from: frontmostApplication)
+        }
+    }
+
+    private func makeToolbar() -> NSToolbar {
+        let toolbar = NSToolbar(identifier: ToolbarID.toolbar)
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        return toolbar
+    }
+
+    private func trackingSeparatorToolbarItem(
+        identifier: NSToolbarItem.Identifier,
+        dividerIndex: Int
+    ) -> NSToolbarItem? {
+        guard let splitView = splitViewController?.splitView else {
+            return nil
+        }
+
+        return NSTrackingSeparatorToolbarItem(
+            identifier: identifier,
+            splitView: splitView,
+            dividerIndex: dividerIndex
+        )
+    }
+
+    private func updateWindowTitle(_ title: String) {
+        window?.title = title
+        window?.toolbar?.validateVisibleItems()
     }
 }
 
@@ -89,15 +176,20 @@ final class SettingsSplitViewController: NSSplitViewController {
             rootView: SettingsSidebarPane(viewState: viewState)
         )
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
-        sidebarItem.minimumThickness = 190
-        sidebarItem.maximumThickness = 240
+        sidebarItem.minimumThickness = 180
+        sidebarItem.maximumThickness = 260
         sidebarItem.canCollapse = false
+        sidebarItem.allowsFullHeightLayout = true
+        sidebarItem.titlebarSeparatorStyle = .automatic
 
         let detailController = NSHostingController(
             rootView: SettingsDetailPane(appCoordinator: appCoordinator, viewState: viewState)
         )
         let detailItem = NSSplitViewItem(contentListWithViewController: detailController)
-        detailItem.minimumThickness = 440
+        detailItem.minimumThickness = 420
+        if #available(macOS 26.0, *) {
+            detailItem.automaticallyAdjustsSafeAreaInsets = true
+        }
 
         addSplitViewItem(sidebarItem)
         addSplitViewItem(detailItem)
@@ -112,6 +204,6 @@ final class SettingsSplitViewController: NSSplitViewController {
         }
 
         didSetInitialSplitPosition = true
-        splitView.setPosition(210, ofDividerAt: 0)
+        splitView.setPosition(208, ofDividerAt: 0)
     }
 }

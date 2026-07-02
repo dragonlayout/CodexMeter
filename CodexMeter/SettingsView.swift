@@ -8,9 +8,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case privacy = "Privacy"
     case storage = "Storage"
 
-    var id: String { rawValue }
+    var id: String {
+        rawValue
+    }
 
-    var systemImage: String {
+    var symbolName: String {
         switch self {
         case .general:
             return "gearshape"
@@ -32,74 +34,69 @@ final class SettingsViewState: ObservableObject {
 }
 
 struct SettingsSidebarPane: View {
-    @ObservedObject var viewState: SettingsViewState
+    @ObservedObject private var viewState: SettingsViewState
+
+    private let sidebarWidth: CGFloat = 200
+
+    init(viewState: SettingsViewState) {
+        self.viewState = viewState
+    }
+
+    private var selectedPage: Binding<SettingsPage?> {
+        Binding {
+            viewState.selectedPage
+        } set: { selectedPage in
+            viewState.selectedPage = selectedPage ?? .general
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        List(selection: selectedPage) {
             ForEach(SettingsPage.allCases) { page in
-                Button {
-                    viewState.selectedPage = page
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: page.systemImage)
-                            .frame(width: 18)
-                        Text(page.rawValue)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(viewState.selectedPage == page ? Color.accentColor.opacity(0.16) : .clear)
-                )
+                Label(page.rawValue, systemImage: page.symbolName)
+                    .tag(page)
             }
-
-            Spacer()
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .listStyle(.sidebar)
+        .scrollDisabled(true)
+        .toolbar(removing: .sidebarToggle)
+        .navigationSplitViewColumnWidth(sidebarWidth)
     }
 }
 
 struct SettingsDetailPane: View {
-    @ObservedObject var viewState: SettingsViewState
     private let appCoordinator: AppCoordinator
+
+    @ObservedObject private var viewState: SettingsViewState
 
     init(appCoordinator: AppCoordinator, viewState: SettingsViewState) {
         self.appCoordinator = appCoordinator
         self.viewState = viewState
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Label(viewState.selectedPage.rawValue, systemImage: viewState.selectedPage.systemImage)
-                        .font(.title2.weight(.semibold))
-                    Spacer()
-                }
+    private var currentPage: SettingsPage {
+        viewState.selectedPage
+    }
 
-                switch viewState.selectedPage {
-                case .general:
-                    GeneralSettingsView(appCoordinator: appCoordinator)
-                case .accounts:
-                    AccountsSettingsView(appCoordinator: appCoordinator)
-                case .usage:
-                    UsageSettingsView(appCoordinator: appCoordinator)
-                case .privacy:
-                    PrivacySettingsView(appCoordinator: appCoordinator)
-                case .storage:
-                    StorageSettingsView(appCoordinator: appCoordinator)
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+    var body: some View {
+        detailView
+            .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder
+    private var detailView: some View {
+        switch currentPage {
+        case .general:
+            GeneralSettingsView(appCoordinator: appCoordinator)
+        case .accounts:
+            AccountsSettingsView(appCoordinator: appCoordinator)
+        case .usage:
+            UsageSettingsView(appCoordinator: appCoordinator)
+        case .privacy:
+            PrivacySettingsView(appCoordinator: appCoordinator)
+        case .storage:
+            StorageSettingsView(appCoordinator: appCoordinator)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -115,8 +112,8 @@ private struct GeneralSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup("Application") {
+        Form {
+            Section("Application") {
                 Toggle(
                     "Launch at login",
                     isOn: Binding(
@@ -132,16 +129,21 @@ private struct GeneralSettingsView: View {
                 }
             }
 
-            SettingsGroup("Codex Runtime") {
+            Section("Codex Runtime") {
                 SettingsValueRow(title: "auth.json", value: authWriter.authFileExists ? "Found" : "Missing")
                 SettingsValueRow(title: "Running Codex apps", value: "\(authWriter.runningCodexAppCount)")
 
                 Button {
-                    appCoordinator.refreshLocalState()
+                    appCoordinator.refreshQuotaState()
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Label(appCoordinator.isRefreshingQuota ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
                 }
+                .disabled(appCoordinator.isRefreshingQuota)
             }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            appCoordinator.refreshLocalState()
         }
     }
 }
@@ -156,8 +158,8 @@ private struct AccountsSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup("Actions") {
+        Form {
+            Section("Actions") {
                 HStack {
                     Button {
                         appCoordinator.addAccountWithOAuth()
@@ -183,7 +185,7 @@ private struct AccountsSettingsView: View {
                     } label: {
                         Label(appCoordinator.isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
                     }
-                    .disabled(accountStore.activeAccount == nil || appCoordinator.isRefreshingToken)
+                    .disabled(accountStore.activeAccount?.kind != .chatgptOAuth || appCoordinator.isRefreshingToken)
                 }
 
                 if let error = appCoordinator.lastError {
@@ -197,7 +199,7 @@ private struct AccountsSettingsView: View {
                 }
             }
 
-            SettingsGroup("Saved Accounts") {
+            Section("Saved Accounts") {
                 if accountStore.accounts.isEmpty {
                     Text("No accounts saved.")
                         .foregroundStyle(.secondary)
@@ -219,6 +221,7 @@ private struct AccountsSettingsView: View {
                 }
             }
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -234,25 +237,27 @@ private struct UsageSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup("Quota") {
+        Form {
+            Section("Quota") {
                 SettingsValueRow(title: "5H", value: quotaStore.snapshot.fiveHourWindow)
                 SettingsValueRow(title: "Weekly", value: quotaStore.snapshot.weeklyWindow)
                 SettingsValueRow(title: "Reset", value: quotaStore.snapshot.resetHint)
             }
 
-            SettingsGroup("Local Sessions") {
+            Section("Local Sessions") {
                 SettingsValueRow(title: "Current sessions", value: "\(usageStore.summary.sessionFileCount)")
                 SettingsValueRow(title: "Archived sessions", value: "\(usageStore.summary.archivedSessionFileCount)")
                 SettingsValueRow(title: "Storage", value: usageStore.summary.formattedSize)
 
                 Button {
-                    appCoordinator.refreshLocalState()
+                    appCoordinator.refreshQuotaState()
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Label(appCoordinator.isRefreshingQuota ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
                 }
+                .disabled(appCoordinator.isRefreshingQuota)
             }
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -266,8 +271,8 @@ private struct PrivacySettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup("Local Data") {
+        Form {
+            Section("Local Data") {
                 SettingsValueRow(title: "Account storage", value: accountStore.accountsFileURL.path)
                 SettingsValueRow(title: "Codex auth", value: appCoordinator.authWriter.authFileURL.path)
                 Text("Tokens are stored locally in JSON files with owner-only permissions.")
@@ -275,12 +280,13 @@ private struct PrivacySettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            SettingsGroup("Switching") {
+            Section("Switching") {
                 Text("Switching writes the selected auth snapshot to ~/.codex/auth.json. Running Codex clients should be restarted after a switch.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
+        .formStyle(.grouped)
     }
 }
 
@@ -296,8 +302,8 @@ private struct StorageSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SettingsGroup("Files") {
+        Form {
+            Section("Files") {
                 PathActionRow(title: "accounts.json", path: accountStore.accountsFileURL.path) {
                     appCoordinator.revealAccountsFile()
                 }
@@ -313,28 +319,7 @@ private struct StorageSettingsView: View {
                 }
             }
         }
-    }
-}
-
-private struct SettingsGroup<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                content
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Text(title)
-                .font(.headline)
-        }
+        .formStyle(.grouped)
     }
 }
 

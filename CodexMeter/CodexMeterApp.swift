@@ -11,6 +11,10 @@ import SwiftUI
 struct CodexMeterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        NSSplitViewItem.swizzleForCodexMeterSettings()
+    }
+
     var body: some Scene {
         Settings {
             EmptyView()

@@ -89,18 +89,30 @@ struct CodexQuotaSnapshot: Equatable {
 final class CodexQuotaStore: ObservableObject {
     @Published private(set) var snapshot = CodexQuotaSnapshot.signedOut
 
-    func refreshPlaceholder(activeAccount: CodexAccount?) {
+    func refreshPlaceholder(
+        activeAccount: CodexAccount?,
+        checkedAccountCount: Int = 0,
+        refreshedAccountCount: Int = 0,
+        failedAccountCount: Int = 0
+    ) {
         guard let activeAccount else {
             snapshot = .signedOut
             return
         }
 
+        let resetHint: String
+        if activeAccount.kind != .chatgptOAuth {
+            resetHint = "API key accounts do not expose ChatGPT quota"
+        } else if checkedAccountCount > 0 {
+            resetHint = "Quota endpoint pending; checked \(checkedAccountCount), refreshed \(refreshedAccountCount), failed \(failedAccountCount)"
+        } else {
+            resetHint = "Quota endpoint pending"
+        }
+
         snapshot = CodexQuotaSnapshot(
             fiveHourWindow: "Ready to refresh",
             weeklyWindow: "Ready to refresh",
-            resetHint: activeAccount.kind == .chatgptOAuth
-                ? "Quota endpoint pending"
-                : "API key accounts do not expose ChatGPT quota",
+            resetHint: resetHint,
             lastRefreshDate: Date()
         )
     }

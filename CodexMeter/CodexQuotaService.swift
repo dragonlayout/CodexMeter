@@ -1,0 +1,207 @@
+import Foundation
+
+struct CodexRemoteQuotaSnapshot: Equatable {
+    var planType: String?
+    var fiveHour: CodexRemoteRateWindow
+    var weekly: CodexRemoteRateWindow?
+}
+
+struct CodexRemoteRateWindow: Equatable {
+    var usedPercent: Int
+    var resetDate: Date?
+
+    var remainingPercent: Int {
+        max(0, min(100, 100 - usedPercent))
+    }
+}
+
+struct CodexRemoteResetCreditsSnapshot: Equatable {
+    var availableCount: Int
+    var nextExpiryDate: Date?
+}
+
+enum CodexQuotaServiceError: LocalizedError {
+    case missingAccessToken
+    case httpStatus(Int, String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAccessToken:
+            return "The active account does not include an access token."
+        case .httpStatus(let statusCode, let detail):
+            return detail.isEmpty ? "Quota request failed with HTTP \(statusCode)." : "Quota request failed with HTTP \(statusCode): \(detail)"
+        case .invalidResponse:
+            return "Quota response was invalid."
+        }
+    }
+
+    var isUnauthorized: Bool {
+        if case .httpStatus(let statusCode, _) = self {
+            return statusCode == 401
+        }
+        return false
+    }
+}
+
+struct CodexQuotaService {
+    private let baseURL = URL(string: "https://chatgpt.com/backend-api")!
+    private let session: URLSession
+
+    nonisolated init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func fetchQuota(auth: JSONValue) async throws -> CodexRemoteQuotaSnapshot {
+        let data = try await data(path: "wham/usage", auth: auth)
+        return try CodexRemoteQuotaSnapshot.decode(from: data)
+    }
+
+    func fetchResetCredits(auth: JSONValue) async throws -> CodexRemoteResetCreditsSnapshot {
+        let data = try await data(path: "wham/rate-limit-reset-credits", auth: auth)
+        return try CodexRemoteResetCreditsSnapshot.decode(from: data)
+    }
+
+    private func data(path: String, auth: JSONValue) async throws -> Data {
+        guard let accessToken = auth.value(at: ["tokens", "access_token"])?.stringValue else {
+            throw CodexQuotaServiceError.missingAccessToken
+        }
+
+        var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        if let accountID = auth.value(at: ["tokens", "account_id"])?.stringValue,
+           !accountID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
+        }
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw CodexQuotaServiceError.invalidResponse
+        }
+
+        guard 200..<300 ~= http.statusCode else {
+            let detail = String(data: data, encoding: .utf8) ?? ""
+            throw CodexQuotaServiceError.httpStatus(http.statusCode, detail)
+        }
+
+        return data
+    }
+}
+
+private extension CodexRemoteQuotaSnapshot {
+    static func decode(from data: Data) throws -> CodexRemoteQuotaSnapshot {
+        let response = try JSONDecoder().decode(QuotaResponse.self, from: data)
+        return CodexRemoteQuotaSnapshot(
+            planType: response.planType,
+            fiveHour: response.rateLimit.primaryWindow.remoteWindow,
+            weekly: response.rateLimit.secondaryWindow?.remoteWindow
+        )
+    }
+}
+
+private extension CodexRemoteResetCreditsSnapshot {
+    static func decode(from data: Data, now: Date = Date()) throws -> CodexRemoteResetCreditsSnapshot {
+        let response = try JSONDecoder().decode(ResetCreditsResponse.self, from: data)
+        let available = response.credits.filter { ($0.status ?? "available") == "available" }
+        let nextExpiry = available.compactMap(\.expiresAt).filter { $0 > now }.min()
+
+        return CodexRemoteResetCreditsSnapshot(
+            availableCount: response.availableCount ?? available.count,
+            nextExpiryDate: nextExpiry
+        )
+    }
+}
+
+private struct QuotaResponse: Decodable {
+    var planType: String?
+    var rateLimit: RateLimitResponse
+
+    enum CodingKeys: String, CodingKey {
+        case planType = "plan_type"
+        case rateLimit = "rate_limit"
+    }
+}
+
+private struct RateLimitResponse: Decodable {
+    var primaryWindow: WindowResponse
+    var secondaryWindow: WindowResponse?
+
+    enum CodingKeys: String, CodingKey {
+        case primaryWindow = "primary_window"
+        case secondaryWindow = "secondary_window"
+    }
+}
+
+private struct WindowResponse: Decodable {
+    var usedPercent: Int
+    var resetAt: Int
+
+    enum CodingKeys: String, CodingKey {
+        case usedPercent = "used_percent"
+        case resetAt = "reset_at"
+    }
+
+    var remoteWindow: CodexRemoteRateWindow {
+        CodexRemoteRateWindow(
+            usedPercent: max(0, min(100, usedPercent)),
+            resetDate: resetAt > 0 ? Date(timeIntervalSince1970: TimeInterval(resetAt)) : nil
+        )
+    }
+}
+
+private struct ResetCreditsResponse: Decodable {
+    var availableCount: Int?
+    var credits: [ResetCreditResponse]
+
+    enum CodingKeys: String, CodingKey {
+        case availableCount = "available_count"
+        case credits
+    }
+
+    init(from decoder: Decoder) throws {
+        if var array = try? decoder.unkeyedContainer() {
+            var values: [ResetCreditResponse] = []
+            while !array.isAtEnd {
+                values.append(try array.decode(ResetCreditResponse.self))
+            }
+            availableCount = nil
+            credits = values
+            return
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        availableCount = try container.decodeIfPresent(Int.self, forKey: .availableCount)
+        credits = (try? container.decodeIfPresent([ResetCreditResponse].self, forKey: .credits)) ?? []
+    }
+}
+
+private struct ResetCreditResponse: Decodable {
+    var status: String?
+    var expiresAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case expiresAt = "expires_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        expiresAt = Self.decodeDate(container, key: .expiresAt)
+    }
+
+    private static func decodeDate<K: CodingKey>(_ container: KeyedDecodingContainer<K>, key: K) -> Date? {
+        if let seconds = try? container.decodeIfPresent(Double.self, forKey: key) {
+            return Date(timeIntervalSince1970: seconds)
+        }
+
+        if let text = try? container.decodeIfPresent(String.self, forKey: key) {
+            return CodexUsageFormat.parseDate(text)
+        }
+
+        return nil
+    }
+}

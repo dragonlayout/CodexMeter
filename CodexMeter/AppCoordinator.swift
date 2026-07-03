@@ -14,9 +14,11 @@ final class AppCoordinator: ObservableObject {
     @Published var isRefreshingQuota = false
     @Published var lastMessage: String?
     @Published var lastError: String?
+    @Published private(set) var tokenRefreshFailures: [String: String] = [:]
 
     let authWriter: CodexAuthWriter
     private let loginService: CodexOAuthLoginService
+    private let quotaService: CodexQuotaService
 
     init() {
         self.accountStore = CodexAccountStore()
@@ -25,6 +27,7 @@ final class AppCoordinator: ObservableObject {
         self.launchAtLoginController = LaunchAtLoginController()
         self.authWriter = CodexAuthWriter()
         self.loginService = CodexOAuthLoginService()
+        self.quotaService = CodexQuotaService()
     }
 
     init(
@@ -33,7 +36,8 @@ final class AppCoordinator: ObservableObject {
         quotaStore: CodexQuotaStore,
         launchAtLoginController: LaunchAtLoginController,
         authWriter: CodexAuthWriter,
-        loginService: CodexOAuthLoginService
+        loginService: CodexOAuthLoginService,
+        quotaService: CodexQuotaService = CodexQuotaService()
     ) {
         self.accountStore = accountStore
         self.usageStore = usageStore
@@ -41,14 +45,17 @@ final class AppCoordinator: ObservableObject {
         self.launchAtLoginController = launchAtLoginController
         self.authWriter = authWriter
         self.loginService = loginService
+        self.quotaService = quotaService
     }
 
     func start() {
         refreshLocalState()
+        refreshQuotaState()
     }
 
     func refreshLocalState() {
         accountStore.reload()
+        syncCurrentCodexAuth()
         usageStore.refresh()
         quotaStore.refreshPlaceholder(activeAccount: accountStore.activeAccount)
         launchAtLoginController.refresh()
@@ -70,6 +77,7 @@ final class AppCoordinator: ObservableObject {
             }
 
             accountStore.reload()
+            syncCurrentCodexAuth()
             usageStore.refresh()
 
             var checkedAccountCount = 0
@@ -81,30 +89,39 @@ final class AppCoordinator: ObservableObject {
 
                 do {
                     let result = try await refreshAccountToken(account, mode: .ifNeeded)
+                    tokenRefreshFailures[account.id] = nil
                     if result.didRefresh {
                         refreshedAccountCount += 1
                     }
                 } catch {
-                    failedAccounts.append("\(account.displayName): \(error.localizedDescription)")
+                    let message = error.localizedDescription
+                    tokenRefreshFailures[account.id] = message
+                    failedAccounts.append("\(account.displayName): \(message)")
                 }
             }
 
             launchAtLoginController.refresh()
             authWriter.refreshRuntimeState()
-            quotaStore.refreshPlaceholder(
-                activeAccount: accountStore.activeAccount,
-                checkedAccountCount: checkedAccountCount,
-                refreshedAccountCount: refreshedAccountCount,
-                failedAccountCount: failedAccounts.count
-            )
 
-            if failedAccounts.isEmpty {
+            var quotaFetchError: Error?
+            do {
+                try await refreshActiveQuota()
+            } catch {
+                quotaFetchError = error
+                quotaStore.applyError(error.localizedDescription, activeAccount: accountStore.activeAccount)
+            }
+
+            if failedAccounts.isEmpty && quotaFetchError == nil {
                 lastError = nil
                 lastMessage = checkedAccountCount == 0
                     ? "Local state refreshed."
                     : "Checked \(checkedAccountCount) account(s); refreshed \(refreshedAccountCount)."
             } else {
-                lastError = "Token refresh failed for \(failedAccounts.count) account(s): \(failedAccounts.prefix(2).joined(separator: "; "))"
+                let tokenMessage = failedAccounts.isEmpty
+                    ? nil
+                    : "Token refresh failed for \(failedAccounts.count) account(s): \(failedAccounts.prefix(2).joined(separator: "; "))"
+                let quotaMessage = quotaFetchError.map { "Quota unavailable: \($0.localizedDescription)" }
+                lastError = [tokenMessage, quotaMessage].compactMap(\.self).joined(separator: " ")
                 lastMessage = nil
             }
         }
@@ -165,10 +182,12 @@ final class AppCoordinator: ObservableObject {
             do {
                 let latestAccount = accountStore.accounts.first { $0.id == account.id } ?? account
                 let preparedAccount = try await refreshAccountToken(latestAccount, mode: .ifNeeded).account
+                tokenRefreshFailures[preparedAccount.id] = nil
                 try authWriter.write(auth: preparedAccount.auth)
                 try accountStore.markActive(preparedAccount.id)
                 lastMessage = "Switched to \(preparedAccount.displayName). Restart Codex to make it take effect."
             } catch {
+                tokenRefreshFailures[account.id] = error.localizedDescription
                 lastError = error.localizedDescription
                 lastMessage = nil
             }
@@ -217,6 +236,7 @@ final class AppCoordinator: ObservableObject {
     func removeAccount(_ account: CodexAccount) {
         do {
             try accountStore.removeAccount(id: account.id)
+            tokenRefreshFailures[account.id] = nil
             lastMessage = "Removed \(account.displayName)."
             lastError = nil
         } catch {
@@ -233,6 +253,49 @@ final class AppCoordinator: ObservableObject {
 
     func revealCodexAuthFile() {
         NSWorkspace.shared.activateFileViewerSelecting([authWriter.authFileURL])
+    }
+
+    func tokenRefreshFailure(for accountID: String) -> String? {
+        tokenRefreshFailures[accountID]
+    }
+
+    private func refreshActiveQuota() async throws {
+        guard let account = accountStore.activeAccount else {
+            quotaStore.apply(quota: nil, resetCredits: nil, activeAccount: nil)
+            return
+        }
+
+        guard account.kind == .chatgptOAuth else {
+            quotaStore.applyError("API key accounts do not expose ChatGPT quota.", activeAccount: account)
+            return
+        }
+
+        do {
+            let quota = try await quotaService.fetchQuota(auth: account.auth)
+            let resetCredits = try? await quotaService.fetchResetCredits(auth: account.auth)
+            quotaStore.apply(quota: quota, resetCredits: resetCredits, activeAccount: account)
+        } catch let error as CodexQuotaServiceError where error.isUnauthorized {
+            let refreshedAccount = try await refreshAccountToken(account, mode: .force).account
+            let quota = try await quotaService.fetchQuota(auth: refreshedAccount.auth)
+            let resetCredits = try? await quotaService.fetchResetCredits(auth: refreshedAccount.auth)
+            quotaStore.apply(quota: quota, resetCredits: resetCredits, activeAccount: refreshedAccount)
+        }
+    }
+
+    @discardableResult
+    private func syncCurrentCodexAuth() -> CodexAccount? {
+        do {
+            let auth = try authWriter.readCurrentAuth()
+            let account = try accountStore.addAccount(auth: auth, preferredLabel: nil)
+            try accountStore.markActive(account.id)
+            tokenRefreshFailures[account.id] = nil
+            return account
+        } catch CodexMeterError.missingCodexAuth {
+            return nil
+        } catch {
+            lastError = "Could not read ~/.codex/auth.json: \(error.localizedDescription)"
+            return nil
+        }
     }
 
     @discardableResult
@@ -252,6 +315,7 @@ final class AppCoordinator: ObservableObject {
 
         let refreshedAuth = try await loginService.refresh(auth: account.auth)
         let updatedAccount = try accountStore.updateAuth(accountID: account.id, auth: refreshedAuth)
+        tokenRefreshFailures[updatedAccount.id] = nil
 
         if accountStore.document.activeAccountId == updatedAccount.id {
             try authWriter.write(auth: refreshedAuth)

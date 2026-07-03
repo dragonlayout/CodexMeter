@@ -1,25 +1,61 @@
 import Combine
 import SwiftUI
-import UniformTypeIdentifiers
 
-enum SettingsPage: String, CaseIterable, Identifiable {
-    case general = "General"
-    case menuBar = "Menu Bar"
-    case accounts = "Accounts"
-    case usage = "Usage"
-    case privacy = "Privacy"
-    case storage = "Storage"
+enum SettingsDestination: Hashable, Identifiable {
+    case dashboard
+    case module(MenuBarDisplayModuleID)
+    case application
+    case accounts
+    case usage
+    case privacy
+    case storage
 
     var id: String {
-        rawValue
+        switch self {
+        case .dashboard:
+            return "dashboard"
+        case let .module(moduleID):
+            return "module-\(moduleID.rawValue)"
+        case .application:
+            return "application"
+        case .accounts:
+            return "accounts"
+        case .usage:
+            return "usage"
+        case .privacy:
+            return "privacy"
+        case .storage:
+            return "storage"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .dashboard:
+            return "Dashboard"
+        case let .module(moduleID):
+            return moduleID.title
+        case .application:
+            return "Settings"
+        case .accounts:
+            return "Accounts"
+        case .usage:
+            return "Usage"
+        case .privacy:
+            return "Privacy"
+        case .storage:
+            return "Storage"
+        }
     }
 
     var symbolName: String {
         switch self {
-        case .general:
+        case .dashboard:
+            return "circle.grid.3x3.fill"
+        case let .module(moduleID):
+            return moduleID.settingsSymbolName
+        case .application:
             return "gearshape"
-        case .menuBar:
-            return "menubar.rectangle"
         case .accounts:
             return "person.2"
         case .usage:
@@ -30,41 +66,154 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             return "internaldrive"
         }
     }
+
+    static let bottomDestinations: [SettingsDestination] = [
+        .application,
+        .accounts,
+        .usage,
+        .privacy,
+        .storage
+    ]
 }
 
 @MainActor
 final class SettingsViewState: ObservableObject {
-    @Published var selectedPage: SettingsPage = .general
+    @Published var selectedDestination: SettingsDestination = .dashboard
 }
 
 struct SettingsSidebarPane: View {
     @ObservedObject private var viewState: SettingsViewState
+    @ObservedObject private var displayStore: MenuBarDisplayStore
 
-    private let sidebarWidth: CGFloat = 200
+    private let sidebarWidth: CGFloat = 180
 
-    init(viewState: SettingsViewState) {
+    init(viewState: SettingsViewState, displayStore: MenuBarDisplayStore) {
         self.viewState = viewState
-    }
-
-    private var selectedPage: Binding<SettingsPage?> {
-        Binding {
-            viewState.selectedPage
-        } set: { selectedPage in
-            viewState.selectedPage = selectedPage ?? .general
-        }
+        _displayStore = ObservedObject(wrappedValue: displayStore)
     }
 
     var body: some View {
-        List(selection: selectedPage) {
-            ForEach(SettingsPage.allCases) { page in
-                Label(page.rawValue, systemImage: page.symbolName)
-                    .tag(page)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    SettingsSidebarItem(
+                        destination: .dashboard,
+                        isSelected: viewState.selectedDestination == .dashboard
+                    ) {
+                        viewState.selectedDestination = .dashboard
+                    }
+
+                    Color.clear
+                        .frame(height: 10)
+
+                    ForEach(displayStore.configuration.modules) { module in
+                        let destination = SettingsDestination.module(module.id)
+                        SettingsSidebarItem(
+                            destination: destination,
+                            isSelected: viewState.selectedDestination == destination
+                        ) {
+                            viewState.selectedDestination = destination
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
             }
+
+            HStack(spacing: 0) {
+                ForEach(SettingsDestination.bottomDestinations) { destination in
+                    SettingsSidebarBottomButton(
+                        destination: destination,
+                        isSelected: viewState.selectedDestination == destination
+                    ) {
+                        viewState.selectedDestination = destination
+                    }
+                }
+            }
+            .frame(height: 45)
         }
-        .listStyle(.sidebar)
-        .scrollDisabled(true)
         .toolbar(removing: .sidebarToggle)
         .navigationSplitViewColumnWidth(sidebarWidth)
+    }
+}
+
+private struct SettingsSidebarItem: View {
+    let destination: SettingsDestination
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: destination.symbolName)
+                    .font(.system(size: 18, weight: .regular))
+                    .frame(width: 18, height: 18)
+
+                Text(destination.title)
+                    .font(.system(size: 13, weight: .regular))
+
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(isSelected ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(destination.helpText)
+    }
+}
+
+private struct SettingsSidebarBottomButton: View {
+    let destination: SettingsDestination
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: destination.symbolName)
+                .font(.system(size: 18, weight: .regular))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(destination.helpText)
+    }
+}
+
+private extension SettingsDestination {
+    var helpText: String {
+        switch self {
+        case .dashboard:
+            return "Open dashboard"
+        case let .module(moduleID):
+            return "Open \(moduleID.title) settings"
+        case .application:
+            return "Open application settings"
+        case .accounts:
+            return "Open account settings"
+        case .usage:
+            return "Open usage settings"
+        case .privacy:
+            return "Open privacy settings"
+        case .storage:
+            return "Open storage settings"
+        }
+    }
+}
+
+private extension MenuBarDisplayModuleID {
+    var settingsSymbolName: String {
+        switch self {
+        case .fiveHour:
+            return "timer"
+        case .weekly:
+            return "calendar"
+        }
     }
 }
 
@@ -78,8 +227,8 @@ struct SettingsDetailPane: View {
         self.viewState = viewState
     }
 
-    private var currentPage: SettingsPage {
-        viewState.selectedPage
+    private var currentDestination: SettingsDestination {
+        viewState.selectedDestination
     }
 
     var body: some View {
@@ -89,11 +238,13 @@ struct SettingsDetailPane: View {
 
     @ViewBuilder
     private var detailView: some View {
-        switch currentPage {
-        case .general:
-            GeneralSettingsView(appCoordinator: appCoordinator)
-        case .menuBar:
-            MenuBarSettingsView(appCoordinator: appCoordinator)
+        switch currentDestination {
+        case .dashboard:
+            DashboardSettingsView(appCoordinator: appCoordinator)
+        case let .module(moduleID):
+            ModuleSettingsDetailView(moduleID: moduleID, appCoordinator: appCoordinator)
+        case .application:
+            ApplicationSettingsView(appCoordinator: appCoordinator)
         case .accounts:
             AccountsSettingsView(appCoordinator: appCoordinator)
         case .usage:
@@ -106,15 +257,79 @@ struct SettingsDetailPane: View {
     }
 }
 
-private struct GeneralSettingsView: View {
+private struct DashboardSettingsView: View {
+    @ObservedObject private var appCoordinator: AppCoordinator
+    @ObservedObject private var accountStore: CodexAccountStore
+    @ObservedObject private var quotaStore: CodexQuotaStore
+    @ObservedObject private var displayStore: MenuBarDisplayStore
+
+    init(appCoordinator: AppCoordinator) {
+        self.appCoordinator = appCoordinator
+        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
+        _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
+        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
+    }
+
+    var body: some View {
+        Form {
+            Section("Account") {
+                if let account = accountStore.activeAccount {
+                    SettingsValueRow(title: "Email", value: CodexAccountDisplay.email(for: account))
+                    SettingsValueRow(
+                        title: "Plan",
+                        value: CodexAccountDisplay.plan(for: account, quotaPlan: quotaStore.snapshot.planType).displayName
+                    )
+                } else {
+                    SettingsValueRow(title: "Status", value: "No active Codex account")
+                }
+            }
+
+            Section("Quota") {
+                SettingsValueRow(title: "5H", value: quotaStore.snapshot.fiveHourWindow)
+                SettingsValueRow(title: "Weekly", value: quotaStore.snapshot.weeklyWindow)
+                SettingsValueRow(title: "Reset", value: quotaStore.snapshot.resetHint)
+
+                Button {
+                    appCoordinator.refreshQuotaState()
+                } label: {
+                    SwiftUI.Label(
+                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
+                        systemImage: "arrow.clockwise"
+                    )
+                }
+                .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
+            }
+
+            Section("Modules") {
+                ForEach(displayStore.configuration.modules) { module in
+                    SettingsValueRow(
+                        title: module.id.title,
+                        value: module.isEnabled ? "\(module.widgets.count) widgets" : "Disabled"
+                    )
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            Task { @MainActor in
+                await Task.yield()
+                appCoordinator.refreshLocalState()
+            }
+        }
+    }
+}
+
+private struct ApplicationSettingsView: View {
     @ObservedObject private var launchAtLoginController: LaunchAtLoginController
     @ObservedObject private var authWriter: CodexAuthWriter
+    @ObservedObject private var displayStore: MenuBarDisplayStore
     private let appCoordinator: AppCoordinator
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         _launchAtLoginController = ObservedObject(wrappedValue: appCoordinator.launchAtLoginController)
         _authWriter = ObservedObject(wrappedValue: appCoordinator.authWriter)
+        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
     }
 
     var body: some View {
@@ -129,7 +344,7 @@ private struct GeneralSettingsView: View {
                 )
 
                 if let error = launchAtLoginController.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    SwiftUI.Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -142,61 +357,12 @@ private struct GeneralSettingsView: View {
                 Button {
                     appCoordinator.refreshQuotaState()
                 } label: {
-                    Label(appCoordinator.isRefreshingQuota ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
+                    SwiftUI.Label(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
                 }
-                .disabled(appCoordinator.isRefreshingQuota)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            Task { @MainActor in
-                await Task.yield()
-                appCoordinator.refreshLocalState()
-            }
-        }
-    }
-}
-
-private struct MenuBarSettingsView: View {
-    @ObservedObject private var appCoordinator: AppCoordinator
-    @ObservedObject private var accountStore: CodexAccountStore
-    @ObservedObject private var usageStore: CodexUsageStore
-    @ObservedObject private var quotaStore: CodexQuotaStore
-    @ObservedObject private var displayStore: MenuBarDisplayStore
-
-    init(appCoordinator: AppCoordinator) {
-        _appCoordinator = ObservedObject(wrappedValue: appCoordinator)
-        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
-        _usageStore = ObservedObject(wrappedValue: appCoordinator.usageStore)
-        _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
-        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                MenuBarComponentSelector(
-                    activeComponents: displayStore.configuration.widgets.compactMap {
-                        MenuBarDisplayComponentCatalog.definition(for: $0)
-                    },
-                    inactiveComponents: MenuBarDisplayComponentCatalog.all.filter {
-                        !displayStore.configuration.widgets.contains($0.type)
-                    },
-                    onToggle: { component in
-                        let isEnabled = displayStore.configuration.widgets.contains(component.type)
-                        displayStore.setWidget(component.type, enabled: !isEnabled)
-                    },
-                    onMove: { component, target in
-                        displayStore.moveWidget(component.type, before: target?.type)
-                    }
-                )
+                .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
             }
 
-            Section("Preview") {
-                MenuBarDisplayPreview(render: render, previewData: previewData)
-            }
-
-            Section("Format") {
+            Section("Menu Bar") {
                 Toggle(
                     "Show descriptive labels",
                     isOn: Binding(
@@ -214,6 +380,12 @@ private struct MenuBarSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            Task { @MainActor in
+                await Task.yield()
+                appCoordinator.refreshLocalState()
+            }
+        }
     }
 
     private var separatorBinding: Binding<MenuBarDisplaySeparator> {
@@ -223,435 +395,171 @@ private struct MenuBarSettingsView: View {
             displayStore.setSeparator(separator)
         }
     }
+}
 
-    private var render: MenuBarDisplayRender {
-        displayStore.render(snapshot: snapshot)
+private struct ModuleSettingsDetailView: View {
+    let moduleID: MenuBarDisplayModuleID
+    @ObservedObject private var displayStore: MenuBarDisplayStore
+    @State private var selectedTab: CodexQuotaModuleSettingsTab = .module
+
+    init(moduleID: MenuBarDisplayModuleID, appCoordinator: AppCoordinator) {
+        self.moduleID = moduleID
+        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
     }
 
-    private var snapshot: MenuBarDisplaySnapshot {
-        MenuBarDisplaySnapshot(
-            activeAccount: accountStore.activeAccount,
-            quota: quotaStore.snapshot,
-            usage: usageStore.summary,
-            isRefreshingQuota: appCoordinator.isRefreshingQuota,
-            latestRefreshDate: [
-                quotaStore.snapshot.lastRefreshDate,
-                usageStore.lastRefreshDate
-            ].compactMap(\.self).max()
+    var body: some View {
+        let module = displayStore.configuration.module(moduleID)
+
+        ScrollView {
+            CodexQuotaModuleSettingsView(
+                module: module,
+                selectedTab: $selectedTab,
+                displayStore: displayStore
+            )
+            .padding(10)
+        }
+    }
+}
+
+private enum CodexQuotaModuleSettingsTab: String, CaseIterable, Identifiable {
+    case module = "Module"
+    case widgets = "Widgets"
+    case popup = "Popup"
+    case notifications = "Notifications"
+
+    var id: String {
+        rawValue
+    }
+}
+
+private struct CodexQuotaModuleSettingsView: View {
+    let module: MenuBarDisplayModuleConfiguration
+    @Binding var selectedTab: CodexQuotaModuleSettingsTab
+    @ObservedObject var displayStore: MenuBarDisplayStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(module.id.title)
+                .font(.headline)
+                .padding(.horizontal, 10)
+
+            componentSelector
+                .frame(height: Constants.Widget.height + (Constants.Settings.margin * 2))
+
+            Picker("", selection: $selectedTab) {
+                ForEach(CodexQuotaModuleSettingsTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 10)
+
+            tabContent
+                .padding(.horizontal, 10)
+        }
+    }
+
+    private var componentSelector: some View {
+        MenuBarComponentSelector(
+            activeComponents: module.widgets.compactMap {
+                MenuBarDisplayComponentCatalog.definition(for: $0)
+            },
+            inactiveComponents: MenuBarDisplayComponentCatalog.all.filter {
+                !module.widgets.contains($0.type)
+            },
+            onToggle: { component in
+                let isEnabled = module.widgets.contains(component.type)
+                displayStore.setWidget(component.type, enabled: !isEnabled, in: module.id)
+            },
+            onMove: { component, target in
+                displayStore.moveWidget(component.type, before: target?.type, in: module.id)
+            }
         )
     }
 
-    private var previewData: MenuBarWidgetPreviewData {
-        MenuBarWidgetPreviewData(snapshot: snapshot, text: render.title)
-    }
-}
-
-private struct MenuBarDisplayPreview: View {
-    let render: MenuBarDisplayRender
-    let previewData: MenuBarWidgetPreviewData
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(render.widgets) { widget in
-                    MenuBarWidgetPreviewContent(
-                        widget: widget,
-                        data: previewData,
-                        isActive: true
+    @ViewBuilder
+    private var tabContent: some View {
+        switch selectedTab {
+        case .module:
+            Form {
+                Toggle(
+                    "Enable module",
+                    isOn: Binding(
+                        get: { module.isEnabled },
+                        set: { displayStore.setModule(module.id, enabled: $0) }
                     )
-                    .fixedSize()
-                }
+                )
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-        }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-    }
-}
-
-private struct MenuBarWidgetPreviewData: Equatable {
-    var text: String
-    var fiveHourText: String
-    var weeklyText: String
-    var fiveHourPercent: Int?
-    var weeklyPercent: Int?
-    var isRefreshing: Bool
-
-    static let sample = MenuBarWidgetPreviewData(
-        text: "5H 10% · W 68%",
-        fiveHourText: "10%",
-        weeklyText: "68%",
-        fiveHourPercent: 10,
-        weeklyPercent: 68,
-        isRefreshing: false
-    )
-
-    init(
-        text: String,
-        fiveHourText: String,
-        weeklyText: String,
-        fiveHourPercent: Int?,
-        weeklyPercent: Int?,
-        isRefreshing: Bool
-    ) {
-        self.text = text
-        self.fiveHourText = fiveHourText
-        self.weeklyText = weeklyText
-        self.fiveHourPercent = fiveHourPercent
-        self.weeklyPercent = weeklyPercent
-        self.isRefreshing = isRefreshing
-    }
-
-    init(snapshot: MenuBarDisplaySnapshot, text: String) {
-        self.text = text.isEmpty ? "--" : text
-        fiveHourText = snapshot.quota.fiveHourMeter.remainingPercent.map { "\($0)%" } ?? "--"
-        weeklyText = snapshot.quota.weeklyMeter.remainingPercent.map { "\($0)%" } ?? "--"
-        fiveHourPercent = snapshot.quota.fiveHourMeter.remainingPercent
-        weeklyPercent = snapshot.quota.weeklyMeter.remainingPercent
-        isRefreshing = snapshot.isRefreshingQuota
-    }
-}
-
-private struct MenuBarWidgetPreviewContent: View {
-    let widget: MenuBarDisplayWidgetType
-    let data: MenuBarWidgetPreviewData
-    let isActive: Bool
-
-    var body: some View {
-        Group {
-            switch widget {
-            case .icon:
-                Image(systemName: "chart.bar.xaxis")
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 22, height: 18)
-            case .text:
-                Text(data.text)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-            case .mini:
-                VStack(alignment: .leading, spacing: 1) {
-                    miniRow(label: "5H", value: data.fiveHourText)
-                    miniRow(label: "W", value: data.weeklyText)
-                }
-                .frame(width: 43, height: 20, alignment: .leading)
-            case .barChart:
-                MenuBarBarChartPreview(
-                    fiveHourPercent: data.fiveHourPercent,
-                    weeklyPercent: data.weeklyPercent
-                )
-                .frame(width: 34, height: 20)
-            case .lineChart:
-                MenuBarLineChartPreview(
-                    fiveHourPercent: data.fiveHourPercent,
-                    weeklyPercent: data.weeklyPercent
-                )
-                .frame(width: 42, height: 20)
-            case .pieChart:
-                MenuBarPieChartPreview(
-                    fiveHourPercent: data.fiveHourPercent,
-                    weeklyPercent: data.weeklyPercent
-                )
-                .frame(width: 22, height: 20)
-            case .stack:
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("5H \(data.fiveHourText)")
-                    Text("W \(data.weeklyText)")
-                }
-                .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .frame(width: 48, height: 20, alignment: .leading)
-            case .state:
-                Circle()
-                    .fill(stateColor)
-                    .frame(width: 10, height: 10)
-                    .frame(width: 22, height: 18)
-            }
-        }
-        .foregroundStyle(foregroundColor)
-        .padding(.horizontal, horizontalPadding)
-        .padding(.vertical, 6)
-        .frame(minWidth: minimumWidth, minHeight: 32)
-        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isActive ? 1 : 0.5)
-        }
-    }
-
-    private func miniRow(label: String, value: String) -> some View {
-        HStack(spacing: 3) {
-            Text(label)
-                .foregroundStyle(.secondary)
-            Text(value)
-        }
-        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-        .monospacedDigit()
-    }
-
-    private var horizontalPadding: CGFloat {
-        switch widget {
-        case .text:
-            return 9
-        default:
-            return 8
-        }
-    }
-
-    private var minimumWidth: CGFloat {
-        switch widget {
-        case .text:
-            return 74
-        case .icon, .state, .pieChart:
-            return 38
-        case .mini, .barChart, .lineChart, .stack:
-            return 50
-        }
-    }
-
-    private var backgroundColor: Color {
-        Color(nsColor: .textBackgroundColor)
-    }
-
-    private var borderColor: Color {
-        Color(nsColor: .separatorColor).opacity(isActive ? 0.75 : 0.45)
-    }
-
-    private var foregroundColor: Color {
-        isActive ? Color.primary : Color(nsColor: .secondaryLabelColor)
-    }
-
-    private var stateColor: Color {
-        guard !data.isRefreshing else {
-            return .blue
-        }
-
-        let remaining = min(data.fiveHourPercent ?? 100, data.weeklyPercent ?? 100)
-        if remaining <= 15 {
-            return .red
-        }
-        if remaining <= 35 {
-            return .orange
-        }
-        return .green
-    }
-}
-
-private struct MenuBarBarChartPreview: View {
-    let fiveHourPercent: Int?
-    let weeklyPercent: Int?
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            bar(percent: fiveHourPercent, color: .accentColor)
-            bar(percent: weeklyPercent, color: .secondary)
-            Spacer()
-        }
-    }
-
-    private func bar(percent: Int?, color: Color) -> some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-            .fill(color.opacity(percent == nil ? 0.35 : 0.95))
-            .frame(width: 5, height: max(3, CGFloat(percent ?? 50) / 100 * 18))
-    }
-}
-
-private struct MenuBarLineChartPreview: View {
-    let fiveHourPercent: Int?
-    let weeklyPercent: Int?
-
-    private var values: [CGFloat] {
-        let first = CGFloat(fiveHourPercent ?? 50) / 100
-        let second = CGFloat(weeklyPercent ?? 50) / 100
-        return [
-            max(0.12, first * 0.8),
-            0.32,
-            max(0.15, second * 0.72),
-            0.58,
-            max(0.18, first),
-            max(0.15, second)
-        ]
-    }
-
-    var body: some View {
-        GeometryReader { proxy in
-            Path { path in
-                let points = values.enumerated().map { index, value in
-                    CGPoint(
-                        x: proxy.size.width * CGFloat(index) / CGFloat(values.count - 1),
-                        y: proxy.size.height * (1 - value)
+            .formStyle(.grouped)
+        case .widgets:
+            MenuBarStatsWidgetSettingsList(moduleID: module.id, widgets: module.widgets)
+                .frame(minHeight: 80)
+        case .popup:
+            Form {
+                Toggle(
+                    "Enable popup",
+                    isOn: Binding(
+                        get: { module.popupEnabled },
+                        set: { displayStore.setPopup($0, in: module.id) }
                     )
-                }
-
-                guard let first = points.first else {
-                    return
-                }
-
-                path.move(to: first)
-                points.dropFirst().forEach { point in
-                    path.addLine(to: point)
-                }
+                )
             }
-            .stroke(Color.primary.opacity(0.82), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            .formStyle(.grouped)
+        case .notifications:
+            Form {
+                Toggle(
+                    "Enable notifications",
+                    isOn: Binding(
+                        get: { module.notificationsEnabled },
+                        set: { displayStore.setNotifications($0, in: module.id) }
+                    )
+                )
+            }
+            .formStyle(.grouped)
         }
     }
 }
 
-private struct MenuBarPieChartPreview: View {
-    let fiveHourPercent: Int?
-    let weeklyPercent: Int?
+private struct MenuBarStatsWidgetSettingsList: NSViewRepresentable {
+    let moduleID: MenuBarDisplayModuleID
+    let widgets: [MenuBarDisplayWidgetType]
 
-    private var fiveHourValue: Double {
-        Double(fiveHourPercent ?? 50) / 100
+    func makeNSView(context: Context) -> CodexStatsWidgetSettingsHostView {
+        let view = CodexStatsWidgetSettingsHostView()
+        view.configure(moduleID: moduleID, widgets: widgets)
+        return view
     }
 
-    private var weeklyValue: Double {
-        Double(weeklyPercent ?? 50) / 100
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.25), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: fiveHourValue)
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Circle()
-                .trim(from: 0, to: weeklyValue)
-                .stroke(Color.secondary.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(90))
-                .padding(4)
-        }
+    func updateNSView(_ view: CodexStatsWidgetSettingsHostView, context: Context) {
+        view.configure(moduleID: moduleID, widgets: widgets)
     }
 }
 
-private struct MenuBarComponentSelector: View {
+private struct MenuBarComponentSelector: NSViewRepresentable {
     let activeComponents: [MenuBarDisplayComponentDefinition]
     let inactiveComponents: [MenuBarDisplayComponentDefinition]
     let onToggle: (MenuBarDisplayComponentDefinition) -> Void
     let onMove: (MenuBarDisplayComponentDefinition, MenuBarDisplayComponentDefinition?) -> Void
 
-    @State private var draggingWidget: MenuBarDisplayWidgetType?
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(activeComponents) { component in
-                    MenuBarComponentPreviewButton(
-                        component: component,
-                        isActive: true,
-                        draggingWidget: $draggingWidget,
-                        onToggle: {
-                            onToggle(component)
-                        },
-                        onMove: { draggedWidget, targetWidget in
-                            guard let draggedComponent = MenuBarDisplayComponentCatalog.definition(for: draggedWidget) else {
-                                return
-                            }
-                            onMove(draggedComponent, targetWidget.flatMap(MenuBarDisplayComponentCatalog.definition))
-                        }
-                    )
-                    .padding(.vertical, 7)
-                }
-
-                MenuBarComponentDropTarget(
-                    draggingWidget: $draggingWidget,
-                    onDrop: { widget in
-                        guard let component = MenuBarDisplayComponentCatalog.definition(for: widget) else {
-                            return
-                        }
-                        onMove(component, nil)
-                    }
-                )
-
-                Divider()
-                    .frame(height: 34)
-                    .padding(.horizontal, 8)
-
-                ForEach(inactiveComponents) { component in
-                    MenuBarComponentPreviewButton(
-                        component: component,
-                        isActive: false,
-                        draggingWidget: $draggingWidget,
-                        onToggle: {
-                            onToggle(component)
-                        },
-                        onMove: { _, _ in }
-                    )
-                    .padding(.vertical, 7)
-                }
-            }
-            .padding(.horizontal, 9)
-        }
-        .frame(height: 58)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private struct MenuBarComponentPreviewButton: View {
-    let component: MenuBarDisplayComponentDefinition
-    let isActive: Bool
-    @Binding var draggingWidget: MenuBarDisplayWidgetType?
-    let onToggle: () -> Void
-    let onMove: (MenuBarDisplayWidgetType, MenuBarDisplayWidgetType?) -> Void
-
-    @ViewBuilder
-    var body: some View {
-        if isActive {
-            token
-                .onDrag {
-                    draggingWidget = component.type
-                    return NSItemProvider(object: component.type.rawValue as NSString)
-                }
-                .onDrop(of: [UTType.text], isTargeted: nil) { _ in
-                    guard let draggingWidget, draggingWidget != component.type else {
-                        return false
-                    }
-
-                    onMove(draggingWidget, component.type)
-                    self.draggingWidget = nil
-                    return true
-                }
-        } else {
-            token
-        }
+    func makeNSView(context: Context) -> CodexStatsWidgetSelectorHostView {
+        let view = CodexStatsWidgetSelectorHostView()
+        view.configure(
+            activeComponents: activeComponents,
+            inactiveComponents: inactiveComponents,
+            onToggle: onToggle,
+            onMove: onMove
+        )
+        return view
     }
 
-    private var token: some View {
-        Button {
-            onToggle()
-        } label: {
-            MenuBarWidgetPreviewContent(
-                widget: component.type,
-                data: .sample,
-                isActive: isActive
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(isActive ? "Hide \(component.title)" : "Show \(component.title)")
-        .accessibilityLabel("\(component.title), \(isActive ? "visible" : "hidden")")
-    }
-}
-
-private struct MenuBarComponentDropTarget: View {
-    @Binding var draggingWidget: MenuBarDisplayWidgetType?
-    let onDrop: (MenuBarDisplayWidgetType) -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 14, height: 42)
-            .onDrop(of: [UTType.text], isTargeted: nil) { _ in
-                guard let draggingWidget else {
-                    return false
-                }
-
-                onDrop(draggingWidget)
-                self.draggingWidget = nil
-                return true
-            }
+    func updateNSView(_ view: CodexStatsWidgetSelectorHostView, context: Context) {
+        view.configure(
+            activeComponents: activeComponents,
+            inactiveComponents: inactiveComponents,
+            onToggle: onToggle,
+            onMove: onMove
+        )
     }
 }
 
@@ -671,36 +579,36 @@ private struct AccountsSettingsView: View {
                     Button {
                         appCoordinator.addAccountWithOAuth()
                     } label: {
-                        Label(appCoordinator.isLoggingIn ? "Signing in" : "Add Account", systemImage: "plus")
+                        SwiftUI.Label(appCoordinator.isLoggingIn ? "Signing in" : "Add Account", systemImage: "plus")
                     }
                     .disabled(appCoordinator.isLoggingIn)
 
                     Button {
                         appCoordinator.importCurrentCodexAuth()
                     } label: {
-                        Label("Import auth.json", systemImage: "square.and.arrow.down")
+                        SwiftUI.Label("Import auth.json", systemImage: "square.and.arrow.down")
                     }
 
                     Button {
                         appCoordinator.revealAccountsFile()
                     } label: {
-                        Label("Reveal accounts.json", systemImage: "doc")
+                        SwiftUI.Label("Reveal accounts.json", systemImage: "doc")
                     }
 
                     Button {
                         appCoordinator.refreshActiveToken()
                     } label: {
-                        Label(appCoordinator.isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
+                        SwiftUI.Label(appCoordinator.isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
                     }
                     .disabled(accountStore.activeAccount?.kind != .chatgptOAuth || appCoordinator.isRefreshingToken)
                 }
 
                 if let error = appCoordinator.lastError {
-                    Label(error, systemImage: "xmark.octagon")
+                    SwiftUI.Label(error, systemImage: "xmark.octagon")
                         .font(.caption)
                         .foregroundStyle(.red)
                 } else if let message = appCoordinator.lastMessage {
-                    Label(message, systemImage: "checkmark.circle")
+                    SwiftUI.Label(message, systemImage: "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -733,13 +641,11 @@ private struct AccountsSettingsView: View {
 }
 
 private struct UsageSettingsView: View {
-    @ObservedObject private var usageStore: CodexUsageStore
     @ObservedObject private var quotaStore: CodexQuotaStore
     private let appCoordinator: AppCoordinator
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
-        _usageStore = ObservedObject(wrappedValue: appCoordinator.usageStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
     }
 
@@ -749,19 +655,13 @@ private struct UsageSettingsView: View {
                 SettingsValueRow(title: "5H", value: quotaStore.snapshot.fiveHourWindow)
                 SettingsValueRow(title: "Weekly", value: quotaStore.snapshot.weeklyWindow)
                 SettingsValueRow(title: "Reset", value: quotaStore.snapshot.resetHint)
-            }
-
-            Section("Local Sessions") {
-                SettingsValueRow(title: "Current sessions", value: "\(usageStore.summary.sessionFileCount)")
-                SettingsValueRow(title: "Archived sessions", value: "\(usageStore.summary.archivedSessionFileCount)")
-                SettingsValueRow(title: "Storage", value: usageStore.summary.formattedSize)
 
                 Button {
                     appCoordinator.refreshQuotaState()
                 } label: {
-                    Label(appCoordinator.isRefreshingQuota ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
+                    SwiftUI.Label(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
                 }
-                .disabled(appCoordinator.isRefreshingQuota)
+                .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
             }
         }
         .formStyle(.grouped)
@@ -903,7 +803,7 @@ private struct AccountSettingsRow: View {
             Button {
                 onUse()
             } label: {
-                Label("Use", systemImage: "arrow.right.circle")
+                SwiftUI.Label("Use", systemImage: "arrow.right.circle")
             }
             .disabled(isActive)
 

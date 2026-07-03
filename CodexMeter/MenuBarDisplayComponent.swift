@@ -1,14 +1,11 @@
 import Foundation
 
 enum MenuBarDisplayWidgetType: String, CaseIterable, Codable, Identifiable {
-    case icon = "icon"
     case text = "text"
     case mini = "mini"
-    case barChart = "bar_chart"
-    case lineChart = "line_chart"
-    case pieChart = "pie_chart"
-    case stack = "stack"
-    case state = "state"
+    case memory = "memory"
+    case batteryDetails = "battery_details"
+    case label = "label"
 
     var id: String {
         rawValue
@@ -26,18 +23,20 @@ struct MenuBarDisplayComponentDefinition: Identifiable, Equatable {
 }
 
 enum MenuBarDisplayComponentPreview: Equatable {
-    case icon
     case text
     case mini
-    case barChart
-    case lineChart
-    case pieChart
-    case stack
-    case state
+    case memory
+    case batteryDetails
+    case label
 }
 
 enum MenuBarDisplayComponentCatalog {
     static let all: [MenuBarDisplayComponentDefinition] = [
+        MenuBarDisplayComponentDefinition(
+            type: .memory,
+            title: "Memory widget",
+            preview: .memory
+        ),
         MenuBarDisplayComponentDefinition(
             type: .text,
             title: "Text widget",
@@ -49,34 +48,14 @@ enum MenuBarDisplayComponentCatalog {
             preview: .mini
         ),
         MenuBarDisplayComponentDefinition(
-            type: .barChart,
-            title: "Bar chart widget",
-            preview: .barChart
+            type: .batteryDetails,
+            title: "Battery details widget",
+            preview: .batteryDetails
         ),
         MenuBarDisplayComponentDefinition(
-            type: .lineChart,
-            title: "Line chart widget",
-            preview: .lineChart
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .pieChart,
-            title: "Pie chart widget",
-            preview: .pieChart
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .stack,
-            title: "Stack widget",
-            preview: .stack
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .state,
-            title: "State widget",
-            preview: .state
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .icon,
-            title: "App icon",
-            preview: .icon
+            type: .label,
+            title: "Label widget",
+            preview: .label
         )
     ]
 

@@ -21,9 +21,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.appCoordinator = appCoordinator
         super.init()
 
-        pageTitleObservation = viewState.$selectedPage.sink { [weak self] page in
+        pageTitleObservation = viewState.$selectedDestination.sink { [weak self] destination in
             Task { @MainActor [weak self] in
-                self?.updateWindowTitle(page.rawValue)
+                self?.updateWindowTitle(destination.title)
             }
         }
     }
@@ -41,7 +41,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.splitViewController = splitViewController
 
         let newWindow = NSWindow(contentViewController: splitViewController)
-        newWindow.title = viewState.selectedPage.rawValue
+        newWindow.title = viewState.selectedDestination.title
         newWindow.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
         newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         newWindow.titleVisibility = .visible
@@ -50,8 +50,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         newWindow.toolbarStyle = .unified
         newWindow.isMovableByWindowBackground = true
         newWindow.collectionBehavior.insert(.moveToActiveSpace)
-        newWindow.minSize = NSSize(width: 600, height: 480)
-        newWindow.setContentSize(NSSize(width: 650, height: 580))
+        newWindow.minSize = NSSize(width: 720, height: 480)
+        newWindow.setContentSize(NSSize(width: 760, height: 580))
         newWindow.center()
         newWindow.delegate = self
         newWindow.isReleasedWhenClosed = false
@@ -173,11 +173,14 @@ final class SettingsSplitViewController: NSSplitViewController {
 
     private func configureSplitViewItems() {
         let sidebarController = NSHostingController(
-            rootView: SettingsSidebarPane(viewState: viewState)
+            rootView: SettingsSidebarPane(
+                viewState: viewState,
+                displayStore: appCoordinator.menuBarDisplayStore
+            )
         )
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
         sidebarItem.minimumThickness = 180
-        sidebarItem.maximumThickness = 260
+        sidebarItem.maximumThickness = 220
         sidebarItem.canCollapse = false
         sidebarItem.allowsFullHeightLayout = true
         sidebarItem.titlebarSeparatorStyle = .automatic
@@ -204,6 +207,6 @@ final class SettingsSplitViewController: NSSplitViewController {
         }
 
         didSetInitialSplitPosition = true
-        splitView.setPosition(208, ofDividerAt: 0)
+        splitView.setPosition(180, ofDividerAt: 0)
     }
 }

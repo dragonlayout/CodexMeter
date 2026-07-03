@@ -136,9 +136,19 @@ final class CodexOAuthLoginService {
             throw CodexMeterError.oauthTokenResponseInvalid
         }
 
+        let idClaims = JWTClaims.decode(idToken)
+        let accessClaims = JWTClaims.decode(accessToken)
+        let subject = firstNonEmpty(
+            OpenAIAuthClaims.subject(from: idClaims),
+            OpenAIAuthClaims.subject(from: accessClaims)
+        )
         let accountID = tokenResponse.accountID
-            ?? existingTokens?.value(at: ["account_id"])?.stringValue
-            ?? (JWTClaims.decode(idToken)?["sub"] as? String)
+            ?? OpenAIAuthClaims.sanitizedAccountID(OpenAIAuthClaims.accountID(from: idClaims), subject: subject)
+            ?? OpenAIAuthClaims.sanitizedAccountID(OpenAIAuthClaims.accountID(from: accessClaims), subject: subject)
+            ?? OpenAIAuthClaims.sanitizedAccountID(
+                existingTokens?.value(at: ["account_id"])?.stringValue,
+                subject: subject
+            )
         var tokens: [String: JSONValue] = [
             "id_token": .string(idToken),
             "access_token": .string(accessToken),

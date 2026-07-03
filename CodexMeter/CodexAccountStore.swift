@@ -54,18 +54,15 @@ final class CodexAccountStore: ObservableObject {
 
     @discardableResult
     func addAccount(auth: JSONValue, preferredLabel: String?) throws -> CodexAccount {
-        let fingerprint = try CodexMetadata.fingerprint(for: auth)
         let incoming = try CodexMetadata.makeAccount(auth: auth, preferredLabel: preferredLabel)
         let existingIndex = document.accounts.firstIndex { account in
-            account.authFingerprint == fingerprint
-                || account.id == incoming.id
-                || (incoming.accountId != nil && account.accountId == incoming.accountId)
-                || (incoming.accountId == nil && account.accountId == nil && account.email != nil && account.email == incoming.email)
+            CodexMetadata.matchesStoredAccount(account, incoming: incoming)
         }
         let existing = existingIndex.map { document.accounts[$0] }
         var account = try CodexMetadata.makeAccount(auth: auth, preferredLabel: preferredLabel, existing: existing)
 
         if let existingIndex {
+            account.id = document.accounts[existingIndex].id
             account.lastUsedAt = Date()
             document.accounts[existingIndex] = account
         } else {
@@ -109,7 +106,7 @@ final class CodexAccountStore: ObservableObject {
         var updated = try CodexMetadata.makeAccount(auth: auth, preferredLabel: existing.label, existing: existing)
         updated.id = existing.id
         updated.email = updated.email ?? existing.email
-        updated.accountId = updated.accountId ?? existing.accountId
+        updated.accountId = updated.accountId ?? CodexMetadata.reusableAccountID(from: existing)
         updated.lastUsedAt = Date()
         document.accounts[index] = updated
         try save()

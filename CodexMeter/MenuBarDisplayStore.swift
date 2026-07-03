@@ -178,68 +178,166 @@ enum MenuBarDisplaySeparator: String, CaseIterable, Codable, Identifiable {
 }
 
 extension MenuBarDisplayMetric {
-    static var selectableCases: [MenuBarDisplayMetric] {
-        [
-            .fiveHourQuota,
-            .weeklyQuota,
-            .resetCredits
-        ]
+    var moduleID: MenuBarDisplayModuleID? {
+        switch self {
+        case .fiveHourQuota:
+            return .fiveHour
+        case .weeklyQuota:
+            return .weekly
+        default:
+            return nil
+        }
+    }
+}
+
+enum MenuBarDisplayModuleID: String, CaseIterable, Codable, Identifiable, Hashable {
+    case fiveHour = "five_hour"
+    case weekly
+
+    var id: String {
+        rawValue
     }
 
-    static var defaultCases: [MenuBarDisplayMetric] {
-        [
-            .fiveHourQuota,
-            .weeklyQuota
-        ]
+    var title: String {
+        switch self {
+        case .fiveHour:
+            return "5H"
+        case .weekly:
+            return "Week"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .fiveHour:
+            return "5H"
+        case .weekly:
+            return "W"
+        }
+    }
+
+    var descriptiveLabel: String {
+        switch self {
+        case .fiveHour:
+            return "5H"
+        case .weekly:
+            return "Weekly"
+        }
+    }
+
+    var statsTitle: String {
+        shortLabel
+    }
+
+    var verticalLabel: String {
+        switch self {
+        case .fiveHour:
+            return "5H"
+        case .weekly:
+            return "WK"
+        }
+    }
+}
+
+struct MenuBarDisplayModuleConfiguration: Codable, Equatable, Identifiable {
+    var id: MenuBarDisplayModuleID
+    var isEnabled: Bool
+    var widgets: [MenuBarDisplayWidgetType]
+    var popupEnabled: Bool
+    var notificationsEnabled: Bool
+
+    static func `default`(_ id: MenuBarDisplayModuleID) -> MenuBarDisplayModuleConfiguration {
+        MenuBarDisplayModuleConfiguration(
+            id: id,
+            isEnabled: true,
+            widgets: [.batteryDetails],
+            popupEnabled: true,
+            notificationsEnabled: true
+        )
     }
 }
 
 struct MenuBarDisplayConfiguration: Codable, Equatable {
-    var metrics: [MenuBarDisplayMetric]
-    var widgets: [MenuBarDisplayWidgetType]
+    var modules: [MenuBarDisplayModuleConfiguration]
     var showDescriptiveLabels: Bool
     var separator: MenuBarDisplaySeparator
 
     static let `default` = MenuBarDisplayConfiguration(
-        metrics: MenuBarDisplayMetric.defaultCases,
-        widgets: [.text],
+        modules: MenuBarDisplayModuleID.allCases.map(MenuBarDisplayModuleConfiguration.default),
         showDescriptiveLabels: false,
         separator: .dot
     )
 
     init(
-        metrics: [MenuBarDisplayMetric],
-        widgets: [MenuBarDisplayWidgetType],
+        modules: [MenuBarDisplayModuleConfiguration],
         showDescriptiveLabels: Bool,
         separator: MenuBarDisplaySeparator
     ) {
-        self.metrics = metrics
-        self.widgets = widgets
+        self.modules = modules
         self.showDescriptiveLabels = showDescriptiveLabels
         self.separator = separator
     }
 
     private enum CodingKeys: String, CodingKey {
-        case metrics
-        case widgets
+        case modules
         case showDescriptiveLabels
         case separator
+
+        // v1/v2 migration keys.
+        case metrics
+        case widgets
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        metrics = try container.decodeIfPresent([MenuBarDisplayMetric].self, forKey: .metrics) ?? Self.default.metrics
-        widgets = try container.decodeIfPresent([MenuBarDisplayWidgetType].self, forKey: .widgets) ?? Self.default.widgets
         showDescriptiveLabels = try container.decodeIfPresent(Bool.self, forKey: .showDescriptiveLabels) ?? Self.default.showDescriptiveLabels
         separator = try container.decodeIfPresent(MenuBarDisplaySeparator.self, forKey: .separator) ?? Self.default.separator
+
+        if let modules = try container.decodeIfPresent([MenuBarDisplayModuleConfiguration].self, forKey: .modules) {
+            self.modules = modules
+        } else {
+            let legacyMetrics = try container.decodeIfPresent([MenuBarDisplayMetric].self, forKey: .metrics)
+                ?? [.fiveHourQuota, .weeklyQuota]
+            let legacyWidgetRawValues = try container.decodeIfPresent([String].self, forKey: .widgets) ?? []
+            let legacyWidgets = legacyWidgetRawValues.compactMap(MenuBarDisplayWidgetType.init(rawValue:))
+            self.modules = Self.modulesFromLegacy(metrics: legacyMetrics, widgets: legacyWidgets)
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(metrics, forKey: .metrics)
-        try container.encode(widgets, forKey: .widgets)
+        try container.encode(modules, forKey: .modules)
         try container.encode(showDescriptiveLabels, forKey: .showDescriptiveLabels)
         try container.encode(separator, forKey: .separator)
+    }
+
+    private static func modulesFromLegacy(
+        metrics: [MenuBarDisplayMetric],
+        widgets: [MenuBarDisplayWidgetType]
+    ) -> [MenuBarDisplayModuleConfiguration] {
+        let activeIDs = Set(metrics.compactMap(\.moduleID))
+        let cleanWidgets = Self.normalizedWidgets(widgets)
+
+        return MenuBarDisplayModuleID.allCases.map { id in
+            var module = MenuBarDisplayModuleConfiguration.default(id)
+            module.isEnabled = activeIDs.contains(id)
+            module.widgets = cleanWidgets.isEmpty ? module.widgets : cleanWidgets
+            return module
+        }
+    }
+
+    static func normalizedWidgets(_ widgets: [MenuBarDisplayWidgetType]) -> [MenuBarDisplayWidgetType] {
+        var seen: Set<MenuBarDisplayWidgetType> = []
+        return widgets.filter { widget in
+            guard MenuBarDisplayComponentCatalog.types.contains(widget) else {
+                return false
+            }
+            guard !seen.contains(widget) else {
+                return false
+            }
+            seen.insert(widget)
+            return true
+        }
     }
 }
 
@@ -251,11 +349,26 @@ struct MenuBarDisplaySnapshot {
     var latestRefreshDate: Date?
 }
 
-struct MenuBarDisplayRender: Equatable {
+struct MenuBarDisplayModuleRender: Equatable, Identifiable {
+    var id: MenuBarDisplayModuleID
     var widgets: [MenuBarDisplayWidgetType]
+    var text: String
+    var percentText: String
+    var percent: Double
+    var percentage: Double?
+    var resetMinutes: Int?
+    var resetText: String
+}
+
+struct MenuBarDisplayRender: Equatable {
+    var modules: [MenuBarDisplayModuleRender]
     var showsIcon: Bool
     var title: String
     var tooltip: String
+
+    var widgets: [MenuBarDisplayWidgetType] {
+        modules.flatMap(\.widgets)
+    }
 }
 
 @MainActor
@@ -263,7 +376,11 @@ final class MenuBarDisplayStore: ObservableObject {
     @Published private(set) var configuration: MenuBarDisplayConfiguration
 
     private let defaults: UserDefaults
-    private let storageKey = "MenuBarDisplayConfiguration.v1"
+    private let storageKey = "MenuBarDisplayConfiguration.v3"
+    private let legacyStorageKeys = [
+        "MenuBarDisplayConfiguration.v2",
+        "MenuBarDisplayConfiguration.v1"
+    ]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -271,76 +388,112 @@ final class MenuBarDisplayStore: ObservableObject {
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode(MenuBarDisplayConfiguration.self, from: data) {
             configuration = Self.normalized(decoded)
+        } else if let decoded = legacyStorageKeys.compactMap({ key -> MenuBarDisplayConfiguration? in
+            guard let data = defaults.data(forKey: key) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(MenuBarDisplayConfiguration.self, from: data)
+        }).first {
+            configuration = Self.normalized(decoded)
+            save()
         } else {
             configuration = .default
         }
     }
 
     func setMetric(_ metric: MenuBarDisplayMetric, enabled: Bool) {
-        if enabled {
-            if !configuration.metrics.contains(metric) {
-                configuration.metrics.append(metric)
-            }
-        } else {
-            configuration.metrics.removeAll { $0 == metric }
+        guard let moduleID = metric.moduleID else {
+            return
         }
-
-        save()
+        setModule(moduleID, enabled: enabled)
     }
 
     func moveMetric(_ metric: MenuBarDisplayMetric, direction: Int) {
         guard direction != 0,
-              let index = configuration.metrics.firstIndex(of: metric)
+              let moduleID = metric.moduleID,
+              let index = configuration.modules.firstIndex(where: { $0.id == moduleID })
         else {
             return
         }
 
         let newIndex = index + direction
-        guard configuration.metrics.indices.contains(newIndex) else {
+        guard configuration.modules.indices.contains(newIndex) else {
             return
         }
 
-        configuration.metrics.swapAt(index, newIndex)
+        configuration.modules.swapAt(index, newIndex)
         save()
     }
 
     func moveMetric(_ metric: MenuBarDisplayMetric, before target: MenuBarDisplayMetric?) {
-        guard let currentIndex = configuration.metrics.firstIndex(of: metric) else {
+        guard let moduleID = metric.moduleID else {
+            return
+        }
+        moveModule(moduleID, before: target?.moduleID)
+    }
+
+    func setModule(_ moduleID: MenuBarDisplayModuleID, enabled: Bool) {
+        guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
             return
         }
 
-        var metrics = configuration.metrics
-        let movedMetric = metrics.remove(at: currentIndex)
+        configuration.modules[index].isEnabled = enabled
+        save()
+    }
 
-        if let target,
-           let targetIndex = metrics.firstIndex(of: target) {
-            metrics.insert(movedMetric, at: targetIndex)
-        } else {
-            metrics.append(movedMetric)
+    func moveModule(_ moduleID: MenuBarDisplayModuleID, before target: MenuBarDisplayModuleID?) {
+        guard let currentIndex = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
+            return
         }
 
-        configuration.metrics = metrics
+        var modules = configuration.modules
+        let movedModule = modules.remove(at: currentIndex)
+
+        if let target,
+           let targetIndex = modules.firstIndex(where: { $0.id == target }) {
+            modules.insert(movedModule, at: targetIndex)
+        } else {
+            modules.append(movedModule)
+        }
+
+        configuration.modules = modules
+        save()
+    }
+
+    func setWidget(_ widget: MenuBarDisplayWidgetType, enabled: Bool, in moduleID: MenuBarDisplayModuleID) {
+        guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
+            return
+        }
+
+        if enabled {
+            if !configuration.modules[index].widgets.contains(widget) {
+                configuration.modules[index].widgets.append(widget)
+            }
+        } else {
+            configuration.modules[index].widgets.removeAll { $0 == widget }
+        }
+
         save()
     }
 
     func setWidget(_ widget: MenuBarDisplayWidgetType, enabled: Bool) {
-        if enabled {
-            if !configuration.widgets.contains(widget) {
-                configuration.widgets.append(widget)
-            }
-        } else {
-            configuration.widgets.removeAll { $0 == widget }
+        MenuBarDisplayModuleID.allCases.forEach { moduleID in
+            setWidget(widget, enabled: enabled, in: moduleID)
         }
-
-        save()
     }
 
-    func moveWidget(_ widget: MenuBarDisplayWidgetType, before target: MenuBarDisplayWidgetType?) {
-        guard let currentIndex = configuration.widgets.firstIndex(of: widget) else {
+    func moveWidget(
+        _ widget: MenuBarDisplayWidgetType,
+        before target: MenuBarDisplayWidgetType?,
+        in moduleID: MenuBarDisplayModuleID
+    ) {
+        guard let moduleIndex = configuration.modules.firstIndex(where: { $0.id == moduleID }),
+              let currentIndex = configuration.modules[moduleIndex].widgets.firstIndex(of: widget)
+        else {
             return
         }
 
-        var widgets = configuration.widgets
+        var widgets = configuration.modules[moduleIndex].widgets
         let movedWidget = widgets.remove(at: currentIndex)
 
         if let target,
@@ -350,7 +503,31 @@ final class MenuBarDisplayStore: ObservableObject {
             widgets.append(movedWidget)
         }
 
-        configuration.widgets = widgets
+        configuration.modules[moduleIndex].widgets = widgets
+        save()
+    }
+
+    func moveWidget(_ widget: MenuBarDisplayWidgetType, before target: MenuBarDisplayWidgetType?) {
+        MenuBarDisplayModuleID.allCases.forEach { moduleID in
+            moveWidget(widget, before: target, in: moduleID)
+        }
+    }
+
+    func setPopup(_ value: Bool, in moduleID: MenuBarDisplayModuleID) {
+        guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
+            return
+        }
+
+        configuration.modules[index].popupEnabled = value
+        save()
+    }
+
+    func setNotifications(_ value: Bool, in moduleID: MenuBarDisplayModuleID) {
+        guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
+            return
+        }
+
+        configuration.modules[index].notificationsEnabled = value
         save()
     }
 
@@ -377,34 +554,22 @@ final class MenuBarDisplayStore: ObservableObject {
 
     private static func normalized(_ configuration: MenuBarDisplayConfiguration) -> MenuBarDisplayConfiguration {
         var normalized = configuration
-        var seen: Set<MenuBarDisplayMetric> = []
-        normalized.metrics = configuration.metrics.filter { metric in
-            guard MenuBarDisplayMetric.selectableCases.contains(metric) else {
-                return false
+        var seenModules: Set<MenuBarDisplayModuleID> = []
+        normalized.modules = configuration.modules.compactMap { module in
+            guard !seenModules.contains(module.id) else {
+                return nil
             }
-            guard !seen.contains(metric) else {
-                return false
-            }
-            seen.insert(metric)
-            return true
-        }
-        if normalized.metrics.isEmpty {
-            normalized.metrics = MenuBarDisplayMetric.defaultCases
+            seenModules.insert(module.id)
+
+            var cleanModule = module
+            cleanModule.widgets = MenuBarDisplayConfiguration.normalizedWidgets(module.widgets)
+            return cleanModule
         }
 
-        var seenWidgets: Set<MenuBarDisplayWidgetType> = []
-        normalized.widgets = configuration.widgets.filter { widget in
-            guard MenuBarDisplayComponentCatalog.types.contains(widget) else {
-                return false
+        MenuBarDisplayModuleID.allCases.forEach { id in
+            if !seenModules.contains(id) {
+                normalized.modules.append(.default(id))
             }
-            guard !seenWidgets.contains(widget) else {
-                return false
-            }
-            seenWidgets.insert(widget)
-            return true
-        }
-        if normalized.widgets.isEmpty {
-            normalized.widgets = MenuBarDisplayConfiguration.default.widgets
         }
 
         return normalized
@@ -412,14 +577,24 @@ final class MenuBarDisplayStore: ObservableObject {
 }
 
 extension MenuBarDisplayConfiguration {
+    func module(_ id: MenuBarDisplayModuleID) -> MenuBarDisplayModuleConfiguration {
+        modules.first { $0.id == id } ?? .default(id)
+    }
+
     func render(snapshot: MenuBarDisplaySnapshot) -> MenuBarDisplayRender {
-        let segments = metrics
-            .compactMap { $0.renderedText(snapshot: snapshot, showDescriptiveLabels: showDescriptiveLabels) }
-        let title = segments.joined(separator: separator.value)
+        let renderedModules = modules
+            .filter(\.isEnabled)
+            .compactMap { module -> MenuBarDisplayModuleRender? in
+                guard !module.widgets.isEmpty else {
+                    return nil
+                }
+                return module.render(snapshot: snapshot, showDescriptiveLabels: showDescriptiveLabels)
+            }
+        let title = renderedModules.map(\.text).joined(separator: separator.value)
 
         return MenuBarDisplayRender(
-            widgets: widgets,
-            showsIcon: widgets.contains(.icon),
+            modules: renderedModules,
+            showsIcon: false,
             title: title,
             tooltip: tooltip(snapshot: snapshot)
         )
@@ -437,10 +612,9 @@ extension MenuBarDisplayConfiguration {
 
         lines.append("5H: \(snapshot.quota.fiveHourWindow)")
         lines.append("Weekly: \(snapshot.quota.weeklyWindow)")
-        lines.append("Today: \(snapshot.usage.today.formattedTokens), \(snapshot.usage.today.formattedCost)")
 
         if snapshot.isRefreshingQuota {
-            lines.append("Refreshing quota state...")
+            lines.append("Refreshing...")
         } else if let latest = snapshot.latestRefreshDate {
             lines.append("Updated: \(latest.formatted(date: .omitted, time: .standard))")
         }
@@ -449,86 +623,66 @@ extension MenuBarDisplayConfiguration {
     }
 }
 
-private extension MenuBarDisplayMetric {
-    func renderedText(snapshot: MenuBarDisplaySnapshot, showDescriptiveLabels: Bool) -> String? {
+private extension MenuBarDisplayModuleConfiguration {
+    func render(snapshot: MenuBarDisplaySnapshot, showDescriptiveLabels: Bool) -> MenuBarDisplayModuleRender {
+        let meter = id.meter(snapshot: snapshot)
+        let percentText = meter.remainingPercent.map { "\($0)%" } ?? meter.statusText.codexMenuBarStatusText
+        let percent = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 } ?? 0.5
+        let percentage = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 }
+        let resetMinutes = meter.resetDate.map { max(0, Int($0.timeIntervalSinceNow / 60)) }
+        let resetText = meter.resetDate.map { shortDuration(until: $0) } ?? "--"
+        let label = showDescriptiveLabels ? id.descriptiveLabel : id.shortLabel
+
+        return MenuBarDisplayModuleRender(
+            id: id,
+            widgets: widgets,
+            text: "\(label) \(percentText)",
+            percentText: percentText,
+            percent: percent,
+            percentage: percentage,
+            resetMinutes: resetMinutes,
+            resetText: resetText
+        )
+    }
+
+    func shortDuration(until date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        let minutes = seconds / 60
+        let hours = minutes / 60
+        let days = hours / 24
+
+        if days > 0 {
+            return "\(days)d \(hours % 24)h"
+        }
+        if hours > 0 {
+            return "\(hours)h \(minutes % 60)m"
+        }
+        return "\(max(1, minutes))m"
+    }
+}
+
+private extension MenuBarDisplayModuleID {
+    func meter(snapshot: MenuBarDisplaySnapshot) -> CodexQuotaMeterSnapshot {
         switch self {
-        case .appIcon:
-            return nil
-        case .activeAccount:
-            guard let account = snapshot.activeAccount else {
-                return segment(value: "Signed out", showDescriptiveLabels: showDescriptiveLabels)
-            }
-            return segment(value: shortAccountName(CodexAccountDisplay.email(for: account)), showDescriptiveLabels: showDescriptiveLabels)
-        case .plan:
-            guard let account = snapshot.activeAccount else {
-                return segment(value: "No plan", showDescriptiveLabels: showDescriptiveLabels)
-            }
-            return segment(
-                value: CodexAccountDisplay.plan(for: account, quotaPlan: snapshot.quota.planType).displayName,
-                showDescriptiveLabels: showDescriptiveLabels
-            )
-        case .fiveHourQuota:
-            return segment(value: quotaText(snapshot.quota.fiveHourMeter), showDescriptiveLabels: showDescriptiveLabels)
-        case .weeklyQuota:
-            return segment(value: quotaText(snapshot.quota.weeklyMeter), showDescriptiveLabels: showDescriptiveLabels)
-        case .resetCredits:
-            let value = snapshot.quota.resetCredits.availableCount.map(String.init) ?? statusText(snapshot.quota.resetCredits.statusText)
-            return segment(value: value, showDescriptiveLabels: showDescriptiveLabels)
-        case .todayTokens:
-            return segment(value: snapshot.usage.today.formattedTokens, showDescriptiveLabels: showDescriptiveLabels)
-        case .todayCost:
-            return segment(value: snapshot.usage.today.formattedCost, showDescriptiveLabels: showDescriptiveLabels)
-        case .weekTokens:
-            return segment(value: snapshot.usage.week.formattedTokens, showDescriptiveLabels: showDescriptiveLabels)
-        case .weekCost:
-            return segment(value: snapshot.usage.week.formattedCost, showDescriptiveLabels: showDescriptiveLabels)
-        case .monthTokens:
-            return segment(value: snapshot.usage.month.formattedTokens, showDescriptiveLabels: showDescriptiveLabels)
-        case .monthCost:
-            return segment(value: snapshot.usage.month.formattedCost, showDescriptiveLabels: showDescriptiveLabels)
-        case .refreshState:
-            let value = snapshot.isRefreshingQuota ? "Refreshing" : "Idle"
-            return segment(value: value, showDescriptiveLabels: showDescriptiveLabels)
+        case .fiveHour:
+            return snapshot.quota.fiveHourMeter
+        case .weekly:
+            return snapshot.quota.weeklyMeter
         }
     }
+}
 
-    func segment(value: String, showDescriptiveLabels: Bool) -> String {
-        let label = showDescriptiveLabels ? descriptiveLabel : shortLabel
-
-        guard !label.isEmpty else {
-            return value
-        }
-
-        if self == .todayCost, !showDescriptiveLabels {
-            return value
-        }
-
-        return "\(label) \(value)"
-    }
-
-    func quotaText(_ meter: CodexQuotaMeterSnapshot) -> String {
-        meter.remainingPercent.map { "\($0)%" } ?? statusText(meter.statusText)
-    }
-
-    func statusText(_ text: String) -> String {
-        switch text {
+private extension String {
+    var codexMenuBarStatusText: String {
+        switch self {
         case "Sign in to load":
             return "Sign in"
         case "Not loaded":
             return "--"
-        case "Unavailable":
+        case "Unavailable", "Not supported":
             return "N/A"
         default:
-            return text
+            return self
         }
-    }
-
-    func shortAccountName(_ value: String) -> String {
-        guard let atIndex = value.firstIndex(of: "@") else {
-            return value
-        }
-
-        let localPart = String(value[..<atIndex])
-        return localPart.isEmpty ? value : localPart
     }
 }

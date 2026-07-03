@@ -25,12 +25,4 @@ enum AppStoragePaths {
     static var codexAuthFileURL: URL {
         codexDirectory.appendingPathComponent("auth.json")
     }
-
-    static var codexSessionsDirectory: URL {
-        codexDirectory.appendingPathComponent("sessions", isDirectory: true)
-    }
-
-    static var codexArchivedSessionsDirectory: URL {
-        codexDirectory.appendingPathComponent("archived_sessions", isDirectory: true)
-    }
 }

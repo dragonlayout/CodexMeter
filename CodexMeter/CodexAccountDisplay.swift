@@ -124,8 +124,15 @@ struct CodexIdentityClaims: Equatable {
                 profile?["name"] as? String
             ),
             subject: firstNonEmpty(object["sub"] as? String),
-            planType: firstNonEmpty(auth?["chatgpt_plan_type"] as? String),
-            accountId: firstNonEmpty(auth?["account_id"] as? String)
+            planType: firstNonEmpty(
+                OpenAIAuthClaims.planType(from: object),
+                auth?["chatgpt_plan_type"] as? String
+            ),
+            accountId: firstNonEmpty(
+                OpenAIAuthClaims.accountID(from: object),
+                auth?["chatgpt_account_id"] as? String,
+                auth?["account_id"] as? String
+            )
         )
     }
 }

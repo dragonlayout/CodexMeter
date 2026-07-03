@@ -40,7 +40,6 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
         }
 
         let panel = panel ?? makePanel()
-        refreshRootView()
 
         if let button = button ?? anchorButton {
             position(panel, relativeTo: button)
@@ -98,10 +97,6 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
         self.panel = panel
         self.hostingView = hostingView
         return panel
-    }
-
-    private func refreshRootView() {
-        hostingView?.rootView = makeRootView()
     }
 
     private func makeRootView() -> StatusPanelView {

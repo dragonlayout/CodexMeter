@@ -81,6 +81,7 @@ struct CodexQuotaService {
         guard let http = response as? HTTPURLResponse else {
             throw CodexQuotaServiceError.invalidResponse
         }
+        logResponse(path: path, statusCode: http.statusCode, data: data)
 
         guard 200..<300 ~= http.statusCode else {
             let detail = String(data: data, encoding: .utf8) ?? ""
@@ -88,6 +89,29 @@ struct CodexQuotaService {
         }
 
         return data
+    }
+
+    private func logResponse(path: String, statusCode: Int, data: Data) {
+        let body = Self.prettyJSONString(from: data)
+            ?? String(data: data, encoding: .utf8)
+            ?? "<non-UTF8 body, \(data.count) bytes>"
+
+        print("""
+        [CodexQuotaService] \(path) HTTP \(statusCode) response JSON:
+        \(body)
+        """)
+    }
+
+    private static func prettyJSONString(from data: Data) -> String? {
+        guard
+            let object = try? JSONSerialization.jsonObject(with: data),
+            JSONSerialization.isValidJSONObject(object),
+            let prettyData = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else {
+            return nil
+        }
+
+        return String(data: prettyData, encoding: .utf8)
     }
 }
 

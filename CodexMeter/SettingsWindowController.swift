@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
-    static let windowIdentifier = "codexmeter-settings-window"
+    nonisolated static let windowIdentifier = "codexmeter-settings-window"
 
     private enum ToolbarID {
         static let toolbar = "codexmeter-settings-toolbar"

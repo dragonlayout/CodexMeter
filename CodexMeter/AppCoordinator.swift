@@ -7,6 +7,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var accountStore: CodexAccountStore
     @Published private(set) var usageStore: CodexUsageStore
     @Published private(set) var quotaStore: CodexQuotaStore
+    @Published private(set) var menuBarDisplayStore: MenuBarDisplayStore
     @Published private(set) var launchAtLoginController: LaunchAtLoginController
     @Published var isLoggingIn = false
     @Published var isSwitching = false
@@ -17,13 +18,16 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var tokenRefreshFailures: [String: String] = [:]
 
     let authWriter: CodexAuthWriter
+    private static let quotaRefreshIntervalNanoseconds: UInt64 = 60 * 1_000_000_000
     private let loginService: CodexOAuthLoginService
     private let quotaService: CodexQuotaService
+    private var quotaRefreshTask: Task<Void, Never>?
 
     init() {
         self.accountStore = CodexAccountStore()
         self.usageStore = CodexUsageStore()
         self.quotaStore = CodexQuotaStore()
+        self.menuBarDisplayStore = MenuBarDisplayStore()
         self.launchAtLoginController = LaunchAtLoginController()
         self.authWriter = CodexAuthWriter()
         self.loginService = CodexOAuthLoginService()
@@ -34,6 +38,7 @@ final class AppCoordinator: ObservableObject {
         accountStore: CodexAccountStore,
         usageStore: CodexUsageStore,
         quotaStore: CodexQuotaStore,
+        menuBarDisplayStore: MenuBarDisplayStore? = nil,
         launchAtLoginController: LaunchAtLoginController,
         authWriter: CodexAuthWriter,
         loginService: CodexOAuthLoginService,
@@ -42,6 +47,7 @@ final class AppCoordinator: ObservableObject {
         self.accountStore = accountStore
         self.usageStore = usageStore
         self.quotaStore = quotaStore
+        self.menuBarDisplayStore = menuBarDisplayStore ?? MenuBarDisplayStore()
         self.launchAtLoginController = launchAtLoginController
         self.authWriter = authWriter
         self.loginService = loginService
@@ -51,6 +57,11 @@ final class AppCoordinator: ObservableObject {
     func start() {
         refreshLocalState()
         refreshQuotaState()
+        startQuotaRefreshLoop()
+    }
+
+    deinit {
+        quotaRefreshTask?.cancel()
     }
 
     func refreshLocalState() {
@@ -123,6 +134,39 @@ final class AppCoordinator: ObservableObject {
                 let quotaMessage = quotaFetchError.map { "Quota unavailable: \($0.localizedDescription)" }
                 lastError = [tokenMessage, quotaMessage].compactMap(\.self).joined(separator: " ")
                 lastMessage = nil
+            }
+        }
+    }
+
+    private func startQuotaRefreshLoop() {
+        guard quotaRefreshTask == nil else {
+            return
+        }
+
+        quotaRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: Self.quotaRefreshIntervalNanoseconds)
+                } catch {
+                    return
+                }
+
+                guard !Task.isCancelled else {
+                    return
+                }
+
+                let didRefresh = await MainActor.run { [weak self] in
+                    guard let self else {
+                        return false
+                    }
+
+                    self.refreshQuotaState()
+                    return true
+                }
+
+                guard didRefresh else {
+                    return
+                }
             }
         }
     }

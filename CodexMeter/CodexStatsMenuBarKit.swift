@@ -1084,17 +1084,16 @@ public class Label: WidgetWrapper {
     private var label: String
 
     internal init(title: String, config: NSDictionary) {
-        if let title = config["Title"] as? String {
-            self.label = title
-        } else {
-            self.label = title
-        }
+        let configuredLabel = (config["Title"] as? String) ?? title
+        self.label = configuredLabel
+        let characters = Self.characters(from: configuredLabel)
+        let contentWidth = Self.contentWidth(for: characters)
 
         super.init(.label, title: title, frame: CGRect(
             x: 0,
-            y: Constants.Widget.margin.y,
-            width: 6 + (2*Constants.Widget.margin.x),
-            height: Constants.Widget.height - (2*Constants.Widget.margin.y)
+            y: 0,
+            width: contentWidth + (2*Constants.Widget.margin.x),
+            height: Constants.Widget.height
         ))
 
         self.canDrawConcurrently = true
@@ -1107,23 +1106,40 @@ public class Label: WidgetWrapper {
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        let size: CGSize = CGSize(width: 6, height: self.frame.height / 3)
-        var margin: CGPoint = CGPoint(x: Constants.Widget.margin.x, y: 0)
+        let characters = Self.characters(from: self.label)
+        let contentWidth = Self.contentWidth(for: characters)
+        let drawableHeight = max(1, self.frame.height - (2 * Constants.Widget.margin.y))
+        let size: CGSize = CGSize(width: contentWidth, height: drawableHeight / CGFloat(max(characters.count, 1)))
+        var margin: CGPoint = CGPoint(x: Constants.Widget.margin.x, y: Constants.Widget.margin.y + 1)
         let style = NSMutableParagraphStyle()
         style.alignment = .center
 
         let stringAttributes = [
-            NSAttributedString.Key.font: NSFont.systemFont(ofSize: 7, weight: .regular),
+            NSAttributedString.Key.font: Self.font,
             NSAttributedString.Key.foregroundColor: NSColor.textColor,
             NSAttributedString.Key.paragraphStyle: style
         ]
 
-        for char in String(self.label.prefix(3)).uppercased().reversed() {
+        setWidth(contentWidth.rounded(.up) + (2*Constants.Widget.margin.x))
+        for char in characters.reversed() {
             let rect = CGRect(x: margin.x, y: margin.y, width: size.width, height: size.height)
             let str = NSAttributedString.init(string: "\(char)", attributes: stringAttributes)
             str.draw(with: rect)
             margin.y += size.height
         }
+    }
+
+    private static let font = NSFont.systemFont(ofSize: 9, weight: .regular)
+
+    private static func characters(from label: String) -> String {
+        String(label.prefix(2)).uppercased()
+    }
+
+    private static func contentWidth(for characters: String) -> CGFloat {
+        max(
+            6,
+            characters.map { String($0).widthOfString(usingFont: Self.font) }.max() ?? 6
+        ).rounded(.up)
     }
 }
 
@@ -2013,7 +2029,7 @@ private enum CodexStatsWidgetConfig {
         case .label:
             return [
                 "Default": true,
-                "Title": moduleID?.verticalLabel ?? "CDX"
+                "Title": moduleID?.verticalLabel ?? "5H"
             ]
         case .percentText:
             return [

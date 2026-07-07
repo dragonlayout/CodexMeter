@@ -2827,6 +2827,8 @@ final class CodexStatsWidgetSelectorHostView: NSView {
 final class CodexStatsWidgetSettingsHostView: NSStackView {
     private var retainedWidgets: [WidgetWrapper] = []
     private var configurationKey: String = ""
+    private var mergeWidgetsCallback: ((Bool) -> Void)?
+    private weak var mergeWidgetsSwitch: NSControl?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2846,9 +2848,16 @@ final class CodexStatsWidgetSettingsHostView: NSStackView {
         return NSSize(width: NSView.noIntrinsicMetric, height: size.height)
     }
 
-    func configure(moduleID: MenuBarDisplayModuleID, widgets: [MenuBarDisplayWidgetType]) {
+    func configure(
+        moduleID: MenuBarDisplayModuleID,
+        widgets: [MenuBarDisplayWidgetType],
+        mergeWidgets: Bool,
+        onMergeWidgetsChange: @escaping (Bool) -> Void
+    ) {
         let nextKey = "\(moduleID.rawValue):\(widgets.map(\.rawValue).joined(separator: ","))"
+        mergeWidgetsCallback = onMergeWidgetsChange
         guard nextKey != configurationKey else {
+            toggleNSControlState(mergeWidgetsSwitch, state: mergeWidgets ? .on : .off)
             return
         }
 
@@ -2866,6 +2875,20 @@ final class CodexStatsWidgetSettingsHostView: NSStackView {
             addArrangedSubview(CodexStatsEmptySettingsView("No available widgets to configure"))
             invalidateIntrinsicContentSize()
             return
+        }
+
+        if widgets.count > 1 {
+            let button = switchView(
+                action: #selector(toggleMergeWidgets),
+                state: mergeWidgets
+            )
+            if let control = button as? NSControl {
+                control.target = self
+                mergeWidgetsSwitch = control
+            }
+            addArrangedSubview(PreferencesSection([
+                PreferencesRow(localizedString("Merge widgets"), component: button)
+            ]))
         }
 
         configurableWidgets.enumerated().forEach { index, type in
@@ -2890,6 +2913,10 @@ final class CodexStatsWidgetSettingsHostView: NSStackView {
         }
 
         invalidateIntrinsicContentSize()
+    }
+
+    @objc private func toggleMergeWidgets(_ sender: NSControl) {
+        mergeWidgetsCallback?(controlState(sender))
     }
 
     private func bindActionTargets(in view: NSView, to target: AnyObject) {
@@ -3371,6 +3398,8 @@ public func localizedString(_ key: String) -> String {
 
 public func switchView(action: Selector, state: Bool) -> NSView {
     let view = NSSwitch()
+    view.heightAnchor.constraint(equalToConstant: 25).isActive = true
+    view.controlSize = .mini
     view.state = state ? .on : .off
     view.action = action
     return view

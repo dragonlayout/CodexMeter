@@ -476,21 +476,13 @@ private struct CodexQuotaModuleSettingsView: View {
         case .module:
             EmptyView()
         case .widgets:
-            VStack(spacing: 10) {
-                Form {
-                    Toggle(
-                        "Merge widgets",
-                        isOn: Binding(
-                            get: { module.mergeWidgets },
-                            set: { displayStore.setMergeWidgets($0, in: module.id) }
-                        )
-                    )
-                }
-                .formStyle(.grouped)
-
-                MenuBarStatsWidgetSettingsList(moduleID: module.id, widgets: module.widgets)
-                    .frame(minHeight: 80)
-            }
+            MenuBarStatsWidgetSettingsList(
+                moduleID: module.id,
+                widgets: module.widgets,
+                mergeWidgets: module.mergeWidgets,
+                onMergeWidgetsChange: { displayStore.setMergeWidgets($0, in: module.id) }
+            )
+            .frame(minHeight: 80)
         case .popup:
             Form {
                 Toggle(
@@ -567,15 +559,27 @@ private extension CodexQuotaModuleSettingsTab {
 private struct MenuBarStatsWidgetSettingsList: NSViewRepresentable {
     let moduleID: MenuBarDisplayModuleID
     let widgets: [MenuBarDisplayWidgetType]
+    let mergeWidgets: Bool
+    let onMergeWidgetsChange: (Bool) -> Void
 
     func makeNSView(context: Context) -> CodexStatsWidgetSettingsHostView {
         let view = CodexStatsWidgetSettingsHostView()
-        view.configure(moduleID: moduleID, widgets: widgets)
+        view.configure(
+            moduleID: moduleID,
+            widgets: widgets,
+            mergeWidgets: mergeWidgets,
+            onMergeWidgetsChange: onMergeWidgetsChange
+        )
         return view
     }
 
     func updateNSView(_ view: CodexStatsWidgetSettingsHostView, context: Context) {
-        view.configure(moduleID: moduleID, widgets: widgets)
+        view.configure(
+            moduleID: moduleID,
+            widgets: widgets,
+            mergeWidgets: mergeWidgets,
+            onMergeWidgetsChange: onMergeWidgetsChange
+        )
     }
 }
 

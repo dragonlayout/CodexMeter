@@ -9,13 +9,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private enum ToolbarID {
         static let toolbar = "codexmeter-settings-toolbar"
         static let sidebarSeparator = NSToolbarItem.Identifier("codexmeter-settings-sidebar-separator")
+        static let toggleButton = NSToolbarItem.Identifier("toggleButton")
     }
 
     private let appCoordinator: AppCoordinator
     private let viewState = SettingsViewState()
     private var window: NSWindow?
     private weak var splitViewController: SettingsSplitViewController?
+    private var toggleButton: NSControl?
+    private var activeModuleID: MenuBarDisplayModuleID?
     private var pageTitleObservation: AnyCancellable?
+    private var displayConfigurationObservation: AnyCancellable?
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
@@ -24,6 +28,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         pageTitleObservation = viewState.$selectedDestination.sink { [weak self] destination in
             Task { @MainActor [weak self] in
                 self?.updateWindowTitle(destination.title)
+                self?.updateModuleToggle(for: destination)
+            }
+        }
+
+        displayConfigurationObservation = appCoordinator.menuBarDisplayStore.$configuration.sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncModuleToggleState()
             }
         }
     }
@@ -74,7 +85,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [
             ToolbarID.sidebarSeparator,
-            .flexibleSpace
+            .flexibleSpace,
+            ToolbarID.toggleButton
         ]
     }
 
@@ -90,6 +102,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         switch itemIdentifier {
         case ToolbarID.sidebarSeparator:
             return trackingSeparatorToolbarItem(identifier: itemIdentifier, dividerIndex: 0)
+
+        case ToolbarID.toggleButton:
+            let switchButton = NSSwitch()
+            switchButton.state = .on
+            switchButton.action = #selector(toggleEnable)
+            switchButton.target = self
+            switchButton.controlSize = .small
+            toggleButton = switchButton
+
+            let toolbarItem = NSToolbarItem(itemIdentifier: itemIdentifier)
+            toolbarItem.toolTip = localizedString("Toggle the module")
+            toolbarItem.view = switchButton
+            toolbarItem.isBordered = false
+
+            updateModuleToggle(for: viewState.selectedDestination)
+
+            return toolbarItem
 
         default:
             return nil
@@ -139,6 +168,34 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private func updateWindowTitle(_ title: String) {
         window?.title = title
         window?.toolbar?.validateVisibleItems()
+    }
+
+    private func updateModuleToggle(for destination: SettingsDestination) {
+        if case let .module(moduleID) = destination {
+            activeModuleID = moduleID
+            toggleButton?.isHidden = false
+            syncModuleToggleState()
+        } else {
+            activeModuleID = nil
+            toggleButton?.isHidden = true
+        }
+    }
+
+    private func syncModuleToggleState() {
+        guard let activeModuleID else {
+            return
+        }
+
+        let module = appCoordinator.menuBarDisplayStore.configuration.module(activeModuleID)
+        toggleNSControlState(toggleButton, state: module.isEnabled ? .on : .off)
+    }
+
+    @objc private func toggleEnable(_ sender: NSControl) {
+        guard let activeModuleID else {
+            return
+        }
+
+        appCoordinator.menuBarDisplayStore.setModule(activeModuleID, enabled: controlState(sender))
     }
 }
 

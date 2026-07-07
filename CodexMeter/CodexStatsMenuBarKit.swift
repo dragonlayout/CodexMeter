@@ -1169,7 +1169,26 @@ private enum CodexQuotaWidgetFormatter {
         guard let resetMinutes = module.resetMinutes else {
             return "n/a"
         }
+        if module.id == .weekly {
+            return weekDurationText(minutes: resetMinutes)
+        }
         return Double(resetMinutes*60).printSecondsToHoursMinutesSeconds(short: format == "short")
+    }
+
+    private static func weekDurationText(minutes: Int) -> String {
+        let minutes = max(0, minutes)
+        let hours = minutes / 60
+        let days = hours / 24
+        let remainingHours = hours % 24
+        let remainingMinutes = minutes % 60
+
+        if days > 0 {
+            return remainingHours > 0 ? "\(days)D\(remainingHours)H" : "\(days)D"
+        }
+        if hours > 0 {
+            return remainingMinutes > 0 ? "\(hours)H\(remainingMinutes)M" : "\(hours)H"
+        }
+        return "\(max(1, remainingMinutes))M"
     }
 
     static func color(_ colorState: SColor, value: Double? = nil, reversed: Bool = true) -> NSColor {

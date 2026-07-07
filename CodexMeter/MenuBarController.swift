@@ -72,6 +72,15 @@ final class MenuBarController: NSObject {
         appCoordinator.$isRefreshingQuota
             .sink { _ in update() }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .codexStatsWidgetSettingsDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.statsMenuBar.invalidateWidgets()
+                    self?.updateStatusItem()
+                }
+            }
+            .store(in: &cancellables)
     }
 
     private func updateStatusItem() {

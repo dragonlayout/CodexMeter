@@ -30,6 +30,14 @@ import Foundation
 
 // MARK: - Stats Kit compatibility
 
+extension Notification.Name {
+    static let codexStatsWidgetSettingsDidChange = Notification.Name("CodexStatsWidgetSettingsDidChange")
+}
+
+private func notifyCodexStatsWidgetSettingsDidChange() {
+    NotificationCenter.default.post(name: .codexStatsWidgetSettingsDidChange, object: nil)
+}
+
 public class Store {
     public static let shared = Store()
     private let defaults = UserDefaults.standard
@@ -53,7 +61,7 @@ public class Store {
     }
 
     private func setValue(_ value: Any?, for key: String) {
-        self.cacheQueue.async(flags: .barrier) {
+        self.cacheQueue.sync(flags: .barrier) {
             self.cache[key] = value
         }
 
@@ -714,12 +722,14 @@ public class Mini: WidgetWrapper {
         self.colorState = SColor.fromString(key, defaultValue: self.colorState)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.colorState.key)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleLabel(_ sender: NSControl) {
         self.labelState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_label", value: self.labelState)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleAlignment(_ sender: NSMenuItem) {
@@ -729,6 +739,7 @@ public class Mini: WidgetWrapper {
         }
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_alignment", value: key)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -892,12 +903,14 @@ public class MemoryWidget: WidgetWrapper {
         self.orderReversedState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_orderReversed", value: self.orderReversedState)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleSymbols(_ sender: NSControl) {
         self.symbolsState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_symbols", value: self.symbolsState)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleColor(_ sender: NSMenuItem) {
@@ -905,6 +918,7 @@ public class MemoryWidget: WidgetWrapper {
         self.colorState = SColor.fromString(key, defaultValue: self.colorState)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.colorState.key)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -1077,6 +1091,7 @@ public class BatteryDetailsWidget: WidgetWrapper {
         self.mode = key
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_mode", value: key)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -1330,6 +1345,7 @@ final class QuotaSingleLineTextWidget: WidgetWrapper {
         } else {
             display()
         }
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -1520,6 +1536,7 @@ final class QuotaTwoLineTextWidget: WidgetWrapper {
         } else {
             display()
         }
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -1660,12 +1677,14 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
         self.colorState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.colorState)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleXLSize(_ sender: NSControl) {
         self.xlSizeState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_xlSize", value: self.xlSizeState)
         self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -1813,6 +1832,7 @@ final class QuotaIconWidget: WidgetWrapper {
         } else {
             display()
         }
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 
     @objc private func toggleColor(_ sender: NSMenuItem) {
@@ -1820,6 +1840,7 @@ final class QuotaIconWidget: WidgetWrapper {
         colorState = SColor.fromString(key, defaultValue: colorState)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: colorState.key)
         display()
+        notifyCodexStatsWidgetSettingsDidChange()
     }
 }
 
@@ -2272,6 +2293,7 @@ final class CodexStatsMenuBar {
     private var widgets: [CodexStatsMenuBarWidgetKey: WidgetWrapper] = [:]
     private var activeKeys: [CodexStatsMenuBarWidgetKey] = []
     private var activeModuleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender] = [:]
+    private var needsWidgetRebuild = false
     var clickHandler: ((NSEvent?) -> Void)? {
         didSet {
             view.clickHandler = clickHandler
@@ -2309,9 +2331,22 @@ final class CodexStatsMenuBar {
         setModules(types.isEmpty ? [] : [module])
     }
 
+    func invalidateWidgets() {
+        needsWidgetRebuild = true
+    }
+
     func setModules(_ modules: [MenuBarDisplayModuleRender]) {
         if let button = statusItem.button {
             updateWidgetHeight(from: button)
+        }
+
+        if needsWidgetRebuild {
+            activeKeys.forEach { key in
+                view.removeWidget(identifier: key.identifier)
+            }
+            widgets.removeAll()
+            activeKeys.removeAll()
+            needsWidgetRebuild = false
         }
 
         let nextModuleRenders = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0) })

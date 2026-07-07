@@ -439,29 +439,21 @@ private struct CodexQuotaModuleSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(module.id.title)
-                .font(.headline)
-                .padding(.horizontal, 10)
-
             componentSelector
                 .frame(height: Constants.Widget.height + (Constants.Settings.margin * 2))
 
-            Picker("", selection: $selectedTab) {
-                ForEach(CodexQuotaModuleSettingsTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            MenuBarModuleTabControl(selectedTab: $selectedTab)
             .padding(.horizontal, 10)
 
             tabContent
                 .padding(.horizontal, 10)
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var componentSelector: some View {
         MenuBarComponentSelector(
+            moduleID: module.id,
             activeComponents: module.widgets.compactMap {
                 MenuBarDisplayComponentCatalog.definition(for: $0)
             },
@@ -482,19 +474,23 @@ private struct CodexQuotaModuleSettingsView: View {
     private var tabContent: some View {
         switch selectedTab {
         case .module:
-            Form {
-                Toggle(
-                    "Enable module",
-                    isOn: Binding(
-                        get: { module.isEnabled },
-                        set: { displayStore.setModule(module.id, enabled: $0) }
-                    )
-                )
-            }
-            .formStyle(.grouped)
+            EmptyView()
         case .widgets:
-            MenuBarStatsWidgetSettingsList(moduleID: module.id, widgets: module.widgets)
-                .frame(minHeight: 80)
+            VStack(spacing: 10) {
+                Form {
+                    Toggle(
+                        "Merge widgets",
+                        isOn: Binding(
+                            get: { module.mergeWidgets },
+                            set: { displayStore.setMergeWidgets($0, in: module.id) }
+                        )
+                    )
+                }
+                .formStyle(.grouped)
+
+                MenuBarStatsWidgetSettingsList(moduleID: module.id, widgets: module.widgets)
+                    .frame(minHeight: 80)
+            }
         case .popup:
             Form {
                 Toggle(
@@ -521,6 +517,53 @@ private struct CodexQuotaModuleSettingsView: View {
     }
 }
 
+private struct MenuBarModuleTabControl: NSViewRepresentable {
+    @Binding var selectedTab: CodexQuotaModuleSettingsTab
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(selectedTab: $selectedTab)
+    }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let segmentedControl = NSSegmentedControl(
+            labels: CodexQuotaModuleSettingsTab.allCases.map(\.rawValue),
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.switchTabs)
+        )
+        segmentedControl.segmentDistribution = .fillEqually
+        segmentedControl.selectSegment(withTag: selectedTab.segmentIndex)
+        return segmentedControl
+    }
+
+    func updateNSView(_ segmentedControl: NSSegmentedControl, context: Context) {
+        context.coordinator.selectedTab = $selectedTab
+        segmentedControl.selectSegment(withTag: selectedTab.segmentIndex)
+    }
+
+    final class Coordinator: NSObject {
+        var selectedTab: Binding<CodexQuotaModuleSettingsTab>
+
+        init(selectedTab: Binding<CodexQuotaModuleSettingsTab>) {
+            self.selectedTab = selectedTab
+        }
+
+        @objc func switchTabs(sender: NSSegmentedControl) {
+            guard CodexQuotaModuleSettingsTab.allCases.indices.contains(sender.selectedSegment) else {
+                return
+            }
+
+            selectedTab.wrappedValue = CodexQuotaModuleSettingsTab.allCases[sender.selectedSegment]
+        }
+    }
+}
+
+private extension CodexQuotaModuleSettingsTab {
+    var segmentIndex: Int {
+        Self.allCases.firstIndex(of: self) ?? 0
+    }
+}
+
 private struct MenuBarStatsWidgetSettingsList: NSViewRepresentable {
     let moduleID: MenuBarDisplayModuleID
     let widgets: [MenuBarDisplayWidgetType]
@@ -537,6 +580,7 @@ private struct MenuBarStatsWidgetSettingsList: NSViewRepresentable {
 }
 
 private struct MenuBarComponentSelector: NSViewRepresentable {
+    let moduleID: MenuBarDisplayModuleID
     let activeComponents: [MenuBarDisplayComponentDefinition]
     let inactiveComponents: [MenuBarDisplayComponentDefinition]
     let onToggle: (MenuBarDisplayComponentDefinition) -> Void
@@ -545,6 +589,7 @@ private struct MenuBarComponentSelector: NSViewRepresentable {
     func makeNSView(context: Context) -> CodexStatsWidgetSelectorHostView {
         let view = CodexStatsWidgetSelectorHostView()
         view.configure(
+            moduleID: moduleID,
             activeComponents: activeComponents,
             inactiveComponents: inactiveComponents,
             onToggle: onToggle,
@@ -555,6 +600,7 @@ private struct MenuBarComponentSelector: NSViewRepresentable {
 
     func updateNSView(_ view: CodexStatsWidgetSelectorHostView, context: Context) {
         view.configure(
+            moduleID: moduleID,
             activeComponents: activeComponents,
             inactiveComponents: inactiveComponents,
             onToggle: onToggle,

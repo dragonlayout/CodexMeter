@@ -171,6 +171,22 @@ internal let BatteryInfo: [KeyValue_t] = [
     KeyValue_t(key: "timeAndPercentage", value: "Time and percentage")
 ]
 
+internal let QuotaPercentModes: [KeyValue_t] = [
+    KeyValue_t(key: "remaining", value: "Remaining"),
+    KeyValue_t(key: "used", value: "Used")
+]
+
+internal let QuotaTextLineItems: [KeyValue_t] = [
+    KeyValue_t(key: "percent", value: "Percentage"),
+    KeyValue_t(key: "countdown", value: "Countdown"),
+    KeyValue_t(key: "hidden", value: "Hidden")
+]
+
+internal let QuotaTimeFormats: [KeyValue_t] = [
+    KeyValue_t(key: "short", value: "Short"),
+    KeyValue_t(key: "long", value: "Long")
+]
+
 public struct SColor: KeyValue_p, Equatable {
     public let key: String
     public let value: String
@@ -286,18 +302,32 @@ public var isDarkMode: Bool {
 
 public enum widget_t: String {
     case unknown = ""
+    case label = "label"
+    case percentText = "percent_text"
+    case countdownText = "countdown_text"
+    case twoLineText = "two_line_text"
+    case batteryIcon = "battery_icon"
+    case ringIcon = "ring_icon"
+    case pieIcon = "pie_icon"
+
+    // Legacy Stats widgets.
     case mini = "mini"
     case batteryDetails = "battery_details"
     case memory = "memory"
-    case label = "label"
     case text = "text"
 
     public func name() -> String {
         switch self {
+        case .label: return localizedString("Scope label widget")
+        case .percentText: return localizedString("Percent text widget")
+        case .countdownText: return localizedString("Countdown text widget")
+        case .twoLineText: return localizedString("Two-line text widget")
+        case .batteryIcon: return localizedString("Battery icon widget")
+        case .ringIcon: return localizedString("Ring icon widget")
+        case .pieIcon: return localizedString("Pie icon widget")
         case .mini: return localizedString("Mini widget")
         case .batteryDetails: return localizedString("Battery details widget")
         case .memory: return localizedString("Memory widget")
-        case .label: return localizedString("Label widget")
         case .text: return localizedString("Text widget")
         default: return ""
         }
@@ -1097,6 +1127,667 @@ public class Label: WidgetWrapper {
     }
 }
 
+private enum CodexQuotaWidgetFormatter {
+    static func text(
+        for item: String,
+        module: MenuBarDisplayModuleRender,
+        percentMode: String,
+        timeFormat: String
+    ) -> String {
+        switch item {
+        case "percent":
+            return percentText(module: module, mode: percentMode)
+        case "countdown":
+            return countdownText(module: module, format: timeFormat)
+        default:
+            return ""
+        }
+    }
+
+    static func percentText(module: MenuBarDisplayModuleRender, mode: String) -> String {
+        guard mode == "used" else {
+            return module.percentText
+        }
+        guard let percentage = module.percentage else {
+            return module.percentText
+        }
+        let used = max(0, min(1, 1 - percentage))
+        return "\(Int((used.rounded(toPlaces: 2)) * 100))%"
+    }
+
+    static func percentage(module: MenuBarDisplayModuleRender, mode: String) -> Double? {
+        guard let percentage = module.percentage else {
+            return nil
+        }
+        if mode == "used" {
+            return max(0, min(1, 1 - percentage))
+        }
+        return max(0, min(1, percentage))
+    }
+
+    static func countdownText(module: MenuBarDisplayModuleRender, format: String) -> String {
+        guard let resetMinutes = module.resetMinutes else {
+            return "n/a"
+        }
+        return Double(resetMinutes*60).printSecondsToHoursMinutesSeconds(short: format == "short")
+    }
+
+    static func color(_ colorState: SColor, value: Double? = nil, reversed: Bool = true) -> NSColor {
+        switch colorState {
+        case .systemAccent:
+            return .controlAccentColor
+        case .utilization:
+            return (value ?? 0.5).usageColor(reversed: reversed)
+        case .monochrome:
+            return isDarkMode ? .white : .black
+        default:
+            return colorState.additional as? NSColor ?? .controlAccentColor
+        }
+    }
+}
+
+final class QuotaSingleLineTextWidget: WidgetWrapper {
+    private let item: String
+    private var value: String = "--"
+    private var percentModeState: String = "remaining"
+    private var timeFormatState: String = "short"
+    private var currentModule: MenuBarDisplayModuleRender?
+
+    init(type: widget_t, title: String, item: String, preview: Bool = false) {
+        self.item = item
+        super.init(type, title: title, frame: CGRect(
+            x: Constants.Widget.margin.x,
+            y: Constants.Widget.margin.y,
+            width: 20 + (2*Constants.Widget.margin.x),
+            height: Constants.Widget.height - (2*Constants.Widget.margin.y)
+        ))
+
+        self.canDrawConcurrently = true
+
+        if preview {
+            self.value = item == "countdown" ? "1:24" : "72%"
+        } else {
+            self.percentModeState = Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_percentMode", defaultValue: self.percentModeState)
+            self.timeFormatState = Store.shared.string(key: "\(self.title)_timeFormat", defaultValue: self.timeFormatState)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        guard !value.isEmpty else {
+            setWidth(0)
+            return
+        }
+
+        let font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        let attributes = [
+            NSAttributedString.Key.font: font,
+            NSAttributedString.Key.foregroundColor: isDarkMode ? NSColor.white : NSColor.textColor,
+            NSAttributedString.Key.paragraphStyle: NSMutableParagraphStyle()
+        ]
+        let rowWidth = value.widthOfString(usingFont: font)
+        let rect = CGRect(x: Constants.Widget.margin.x, y: (Constants.Widget.height-12)/2, width: rowWidth, height: 12)
+        let str = NSAttributedString.init(string: value, attributes: attributes)
+        str.draw(with: rect)
+        setWidth(rowWidth.rounded(.up))
+    }
+
+    func setModule(_ module: MenuBarDisplayModuleRender) {
+        currentModule = module
+        let nextValue = CodexQuotaWidgetFormatter.text(
+            for: item,
+            module: module,
+            percentMode: percentModeState,
+            timeFormat: timeFormatState
+        )
+        guard value != nextValue else { return }
+        value = nextValue
+        DispatchQueue.main.async {
+            self.display()
+        }
+    }
+
+    public override func settings() -> NSView {
+        let view = SettingsContainerView()
+        var rows: [NSView] = []
+
+        if item == "percent" {
+            rows.append(PreferencesRow(localizedString("Value"), component: selectView(
+                action: #selector(self.togglePercentMode),
+                items: QuotaPercentModes,
+                selected: self.percentModeState
+            )))
+        }
+        if item == "countdown" {
+            rows.append(PreferencesRow(localizedString("Format"), component: selectView(
+                action: #selector(self.toggleTimeFormat),
+                items: QuotaTimeFormats,
+                selected: self.timeFormatState
+            )))
+        }
+
+        view.addArrangedSubview(PreferencesSection(rows))
+        return view
+    }
+
+    @objc private func togglePercentMode(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        percentModeState = key
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_percentMode", value: key)
+        redrawCurrentModule()
+    }
+
+    @objc private func toggleTimeFormat(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        timeFormatState = key
+        Store.shared.set(key: "\(self.title)_timeFormat", value: key)
+        redrawCurrentModule()
+    }
+
+    private func redrawCurrentModule() {
+        if let currentModule {
+            setModule(currentModule)
+        } else {
+            display()
+        }
+    }
+}
+
+final class QuotaTwoLineTextWidget: WidgetWrapper {
+    private var firstLineState: String = "percent"
+    private var secondLineState: String = "countdown"
+    private var percentModeState: String = "remaining"
+    private var timeFormatState: String = "short"
+    private var firstLine: String = "72%"
+    private var secondLine: String = "1:24"
+    private var currentModule: MenuBarDisplayModuleRender?
+
+    init(title: String, preview: Bool = false) {
+        super.init(.twoLineText, title: title, frame: CGRect(
+            x: Constants.Widget.margin.x,
+            y: Constants.Widget.margin.y,
+            width: 20 + (2*Constants.Widget.margin.x),
+            height: Constants.Widget.height - (2*Constants.Widget.margin.y)
+        ))
+
+        self.canDrawConcurrently = true
+
+        if !preview {
+            self.firstLineState = Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_firstLine", defaultValue: self.firstLineState)
+            self.secondLineState = Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_secondLine", defaultValue: self.secondLineState)
+            self.percentModeState = Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_percentMode", defaultValue: self.percentModeState)
+            self.timeFormatState = Store.shared.string(key: "\(self.title)_timeFormat", defaultValue: self.timeFormatState)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        let lines = [firstLine, secondLine].filter { !$0.isEmpty }
+        guard !lines.isEmpty else {
+            setWidth(0)
+            return
+        }
+
+        if lines.count == 1 {
+            drawOneLine(lines[0])
+            return
+        }
+
+        let font = NSFont.systemFont(ofSize: 9, weight: .regular)
+        let rowHeight = self.frame.height / 2
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let attributes = [
+            NSAttributedString.Key.font: font,
+            NSAttributedString.Key.foregroundColor: NSColor.textColor,
+            NSAttributedString.Key.paragraphStyle: style
+        ]
+
+        let width = max(
+            lines[0].widthOfString(usingFont: font),
+            lines[1].widthOfString(usingFont: font)
+        )
+
+        var str = NSAttributedString.init(string: lines[0], attributes: attributes)
+        str.draw(with: CGRect(
+            x: Constants.Widget.margin.x,
+            y: rowHeight+1,
+            width: width,
+            height: rowHeight
+        ))
+
+        str = NSAttributedString.init(string: lines[1], attributes: attributes)
+        str.draw(with: CGRect(
+            x: Constants.Widget.margin.x,
+            y: 1,
+            width: width,
+            height: rowHeight
+        ))
+        setWidth(width.rounded(.up))
+    }
+
+    func setModule(_ module: MenuBarDisplayModuleRender) {
+        currentModule = module
+        var nextFirstLine = CodexQuotaWidgetFormatter.text(
+            for: firstLineState,
+            module: module,
+            percentMode: percentModeState,
+            timeFormat: timeFormatState
+        )
+        var nextSecondLine = CodexQuotaWidgetFormatter.text(
+            for: secondLineState,
+            module: module,
+            percentMode: percentModeState,
+            timeFormat: timeFormatState
+        )
+
+        if (module.resetMinutes ?? 0) <= 0 {
+            if firstLineState == "percent", secondLineState == "countdown" {
+                nextSecondLine = ""
+            } else if firstLineState == "countdown", secondLineState == "percent" {
+                nextFirstLine = nextSecondLine
+                nextSecondLine = ""
+            }
+        }
+
+        guard firstLine != nextFirstLine || secondLine != nextSecondLine else { return }
+        firstLine = nextFirstLine
+        secondLine = nextSecondLine
+        DispatchQueue.main.async {
+            self.display()
+        }
+    }
+
+    public override func settings() -> NSView {
+        let view = SettingsContainerView()
+
+        view.addArrangedSubview(PreferencesSection([
+            PreferencesRow(localizedString("First line"), component: selectView(
+                action: #selector(self.toggleFirstLine),
+                items: QuotaTextLineItems,
+                selected: self.firstLineState
+            )),
+            PreferencesRow(localizedString("Second line"), component: selectView(
+                action: #selector(self.toggleSecondLine),
+                items: QuotaTextLineItems,
+                selected: self.secondLineState
+            )),
+            PreferencesRow(localizedString("Percentage"), component: selectView(
+                action: #selector(self.togglePercentMode),
+                items: QuotaPercentModes,
+                selected: self.percentModeState
+            )),
+            PreferencesRow(localizedString("Countdown"), component: selectView(
+                action: #selector(self.toggleTimeFormat),
+                items: QuotaTimeFormats,
+                selected: self.timeFormatState
+            ))
+        ]))
+
+        return view
+    }
+
+    private func drawOneLine(_ value: String) {
+        let font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        let attributes = [
+            NSAttributedString.Key.font: font,
+            NSAttributedString.Key.foregroundColor: isDarkMode ? NSColor.white : NSColor.textColor,
+            NSAttributedString.Key.paragraphStyle: NSMutableParagraphStyle()
+        ]
+        let rowWidth = value.widthOfString(usingFont: font)
+        let rect = CGRect(x: Constants.Widget.margin.x, y: (Constants.Widget.height-12)/2, width: rowWidth, height: 12)
+        let str = NSAttributedString.init(string: value, attributes: attributes)
+        str.draw(with: rect)
+        setWidth(rowWidth.rounded(.up))
+    }
+
+    @objc private func toggleFirstLine(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        firstLineState = key
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_firstLine", value: key)
+        redrawCurrentModule()
+    }
+
+    @objc private func toggleSecondLine(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        secondLineState = key
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_secondLine", value: key)
+        redrawCurrentModule()
+    }
+
+    @objc private func togglePercentMode(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        percentModeState = key
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_percentMode", value: key)
+        redrawCurrentModule()
+    }
+
+    @objc private func toggleTimeFormat(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        timeFormatState = key
+        Store.shared.set(key: "\(self.title)_timeFormat", value: key)
+        redrawCurrentModule()
+    }
+
+    private func redrawCurrentModule() {
+        if let currentModule {
+            setModule(currentModule)
+        } else {
+            display()
+        }
+    }
+}
+
+final class QuotaBatteryIconWidget: WidgetWrapper {
+    private var colorState: Bool = false
+    private var xlSizeState: Bool = false
+    private var percentage: Double?
+    private var currentModule: MenuBarDisplayModuleRender?
+
+    init(title: String, preview: Bool = false) {
+        super.init(.batteryIcon, title: title, frame: CGRect(
+            x: Constants.Widget.margin.x,
+            y: Constants.Widget.margin.y,
+            width: 30 + (2*Constants.Widget.margin.x),
+            height: Constants.Widget.height - (2*Constants.Widget.margin.y)
+        ))
+
+        self.canDrawConcurrently = true
+
+        if preview {
+            self.percentage = 0.72
+            self.colorState = false
+        } else {
+            self.colorState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_color", defaultValue: self.colorState)
+            self.xlSizeState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_xlSize", defaultValue: self.xlSizeState)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        var width: CGFloat = 0
+        var x: CGFloat = 0
+        let batterySize: CGSize = self.xlSizeState ? CGSize(width: 26, height: 14) : CGSize(width: 22, height: 12)
+        let borderWidth: CGFloat = 1
+        let batteryRadius: CGFloat = self.xlSizeState ? 3 : 2
+        let offset: CGFloat = 0.5
+
+        width += batterySize.width + borderWidth*2
+        if x != 0 {
+            width += Constants.Widget.spacing
+            x += Constants.Widget.spacing
+        }
+
+        let batteryFrame = NSBezierPath(roundedRect: NSRect(
+            x: x + borderWidth + offset,
+            y: ((self.frame.size.height - batterySize.height)/2) + offset,
+            width: batterySize.width - borderWidth,
+            height: batterySize.height - borderWidth
+        ), xRadius: batteryRadius, yRadius: batteryRadius)
+
+        NSColor.textColor.withAlphaComponent(0.5).set()
+        batteryFrame.lineWidth = borderWidth
+        batteryFrame.stroke()
+
+        let bPX: CGFloat = batteryFrame.bounds.origin.x + batteryFrame.bounds.width + 1
+        let bPY: CGFloat = batteryFrame.bounds.origin.y + batteryFrame.bounds.height/2 - 2
+        let bPr: CGFloat = 1
+        let bPRect = NSRect(x: bPX, y: bPY, width: 2, height: 4)
+        let batteryPoint = NSBezierPath()
+        batteryPoint.move(to: CGPoint(x: bPRect.minX, y: bPRect.minY))
+        batteryPoint.line(to: CGPoint(x: bPRect.maxX - bPr, y: bPRect.minY))
+        batteryPoint.appendArc(withCenter: CGPoint(x: bPRect.maxX - bPr, y: bPRect.minY + bPr), radius: bPr, startAngle: -90, endAngle: 0)
+        batteryPoint.line(to: CGPoint(x: bPRect.maxX, y: bPRect.maxY - bPr))
+        batteryPoint.appendArc(withCenter: CGPoint(x: bPRect.maxX - bPr, y: bPRect.maxY - bPr), radius: bPr, startAngle: 0, endAngle: 90)
+        batteryPoint.line(to: CGPoint(x: bPRect.minX, y: bPRect.maxY))
+        batteryPoint.close()
+        batteryPoint.fill()
+        width += 2
+
+        if let percentage {
+            let maxWidth = batterySize.width - offset*2 - borderWidth*2 - 1
+            let innerWidth: CGFloat = max(1, maxWidth * CGFloat(percentage))
+            let innerOffset: CGFloat = -offset + borderWidth + 1
+            let innerRadius: CGFloat = self.xlSizeState ? 2 : 1
+            let color = percentage.batteryColor(color: self.colorState)
+
+            let inner = NSBezierPath(roundedRect: NSRect(
+                x: batteryFrame.bounds.origin.x + innerOffset,
+                y: batteryFrame.bounds.origin.y + innerOffset,
+                width: innerWidth,
+                height: batterySize.height - offset*2 - borderWidth*2 - 1
+            ), xRadius: innerRadius, yRadius: innerRadius)
+
+            color.set()
+            inner.fill()
+        } else {
+            let attributes = [
+                NSAttributedString.Key.font: NSFont.systemFont(ofSize: 11, weight: .regular),
+                NSAttributedString.Key.foregroundColor: isDarkMode ? NSColor.white : NSColor.textColor,
+                NSAttributedString.Key.paragraphStyle: NSMutableParagraphStyle()
+            ]
+
+            let batteryCenter: CGPoint = CGPoint(
+                x: batteryFrame.bounds.origin.x + (batteryFrame.bounds.width/2),
+                y: batteryFrame.bounds.origin.y + (batteryFrame.bounds.height/2)
+            )
+
+            let rect = CGRect(x: batteryCenter.x-3, y: batteryCenter.y-4, width: 8, height: 12)
+            NSAttributedString.init(string: "?", attributes: attributes).draw(with: rect)
+        }
+
+        self.setWidth(width)
+    }
+
+    func setModule(_ module: MenuBarDisplayModuleRender) {
+        currentModule = module
+        let nextValue = module.percentage
+        guard percentage != nextValue else { return }
+        percentage = nextValue
+        DispatchQueue.main.async {
+            self.display()
+        }
+    }
+
+    public override func settings() -> NSView {
+        let view = SettingsContainerView()
+
+        view.addArrangedSubview(PreferencesSection([
+            PreferencesRow(localizedString("Colorize"), component: switchView(
+                action: #selector(self.toggleColor),
+                state: self.colorState
+            )),
+            PreferencesRow(localizedString("XL size"), component: switchView(
+                action: #selector(self.toggleXLSize),
+                state: self.xlSizeState
+            ))
+        ]))
+
+        return view
+    }
+
+    @objc private func toggleColor(_ sender: NSControl) {
+        self.colorState = controlState(sender)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.colorState)
+        self.display()
+    }
+
+    @objc private func toggleXLSize(_ sender: NSControl) {
+        self.xlSizeState = controlState(sender)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_xlSize", value: self.xlSizeState)
+        self.display()
+    }
+}
+
+final class QuotaIconWidget: WidgetWrapper {
+    private var percentModeState: String = "remaining"
+    private var colorState: SColor = .utilization
+    private var percentage: Double?
+    private var currentModule: MenuBarDisplayModuleRender?
+
+    init(type: widget_t, title: String, preview: Bool = false) {
+        super.init(type, title: title, frame: CGRect(
+            x: Constants.Widget.margin.x,
+            y: Constants.Widget.margin.y,
+            width: 18 + (2*Constants.Widget.margin.x),
+            height: Constants.Widget.height - (2*Constants.Widget.margin.y)
+        ))
+
+        self.canDrawConcurrently = true
+        self.percentage = preview ? 0.72 : nil
+
+        if !preview {
+            self.percentModeState = Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_percentMode", defaultValue: self.percentModeState)
+            self.colorState = SColor.fromString(Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_color", defaultValue: self.colorState.key))
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        let value = percentage.map { max(0, min(1, $0)) }
+        let color = CodexQuotaWidgetFormatter.color(
+            colorState,
+            value: value,
+            reversed: percentModeState == "remaining"
+        )
+
+        switch type {
+        case .ringIcon:
+            drawRing(value: value, color: color)
+        case .pieIcon:
+            drawPie(value: value, color: color)
+        default:
+            break
+        }
+
+        setWidth(18 + (Constants.Widget.margin.x*2))
+    }
+
+    func setModule(_ module: MenuBarDisplayModuleRender) {
+        currentModule = module
+        let nextValue = CodexQuotaWidgetFormatter.percentage(module: module, mode: percentModeState)
+        guard percentage != nextValue else { return }
+        percentage = nextValue
+        DispatchQueue.main.async {
+            self.display()
+        }
+    }
+
+    public override func settings() -> NSView {
+        let view = SettingsContainerView()
+
+        view.addArrangedSubview(PreferencesSection([
+            PreferencesRow(localizedString("Value"), component: selectView(
+                action: #selector(self.togglePercentMode),
+                items: QuotaPercentModes,
+                selected: self.percentModeState
+            )),
+            PreferencesRow(localizedString("Color"), component: colorSelectView(
+                action: #selector(self.toggleColor),
+                items: SColor.allCases.filter({ $0 != .cluster && $0 != .pressure }),
+                selected: self.colorState.key
+            ))
+        ]))
+
+        return view
+    }
+
+    private func drawRing(value: Double?, color: NSColor) {
+        let center = NSPoint(x: Constants.Widget.margin.x + 9, y: Constants.Widget.height / 2)
+        let radius: CGFloat = 7
+        let background = NSBezierPath()
+        background.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+        background.lineWidth = 2
+        NSColor.tertiaryLabelColor.setStroke()
+        background.stroke()
+
+        guard let value else {
+            return
+        }
+
+        let progress = NSBezierPath()
+        progress.appendArc(
+            withCenter: center,
+            radius: radius,
+            startAngle: 90,
+            endAngle: 90 - (360 * CGFloat(value)),
+            clockwise: true
+        )
+        progress.lineWidth = 2
+        progress.lineCapStyle = .round
+        color.setStroke()
+        progress.stroke()
+    }
+
+    private func drawPie(value: Double?, color: NSColor) {
+        let rect = CGRect(x: Constants.Widget.margin.x + 1, y: (Constants.Widget.height - 16) / 2, width: 16, height: 16)
+        NSColor.tertiaryLabelColor.withAlphaComponent(0.5).setFill()
+        NSBezierPath(ovalIn: rect).fill()
+
+        guard let value else {
+            NSColor.tertiaryLabelColor.setStroke()
+            NSBezierPath(ovalIn: rect).stroke()
+            return
+        }
+
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let wedge = NSBezierPath()
+        wedge.move(to: center)
+        wedge.appendArc(
+            withCenter: center,
+            radius: rect.width / 2,
+            startAngle: 90,
+            endAngle: 90 - (360 * CGFloat(value)),
+            clockwise: true
+        )
+        wedge.close()
+        color.setFill()
+        wedge.fill()
+
+        NSColor.tertiaryLabelColor.setStroke()
+        NSBezierPath(ovalIn: rect).stroke()
+    }
+
+    @objc private func togglePercentMode(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        percentModeState = key
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_percentMode", value: key)
+        if let currentModule {
+            percentage = nil
+            setModule(currentModule)
+        } else {
+            display()
+        }
+    }
+
+    @objc private func toggleColor(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        colorState = SColor.fromString(key, defaultValue: colorState)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: colorState.key)
+        display()
+    }
+}
+
 // MARK: - Codex data adapter
 
 struct CodexStatsWidgetData: Equatable {
@@ -1124,7 +1815,8 @@ struct CodexStatsWidgetData: Equatable {
         moduleRenders: [
             .fiveHour: MenuBarDisplayModuleRender(
                 id: .fiveHour,
-                widgets: [.batteryDetails],
+                widgets: [.label, .twoLineText],
+                mergeWidgets: false,
                 text: "5H 10%",
                 percentText: "10%",
                 percent: 0.10,
@@ -1134,7 +1826,8 @@ struct CodexStatsWidgetData: Equatable {
             ),
             .weekly: MenuBarDisplayModuleRender(
                 id: .weekly,
-                widgets: [.batteryDetails],
+                widgets: [.label, .twoLineText],
+                mergeWidgets: false,
                 text: "W 68%",
                 percentText: "68%",
                 percent: 0.68,
@@ -1207,7 +1900,8 @@ struct CodexStatsWidgetData: Equatable {
         }
         return MenuBarDisplayModuleRender(
             id: id,
-            widgets: [.batteryDetails],
+            widgets: [.label, .twoLineText],
+            mergeWidgets: false,
             text: "\(id.shortLabel) --",
             percentText: "--",
             percent: 0.5,
@@ -1263,7 +1957,8 @@ struct CodexStatsWidgetData: Equatable {
 
         return MenuBarDisplayModuleRender(
             id: id,
-            widgets: [.batteryDetails],
+            widgets: [.label, .twoLineText],
+            mergeWidgets: false,
             text: "\(id.shortLabel) \(percentText)",
             percentText: percentText,
             percent: percent,
@@ -1296,6 +1991,31 @@ private enum CodexStatsWidgetConfig {
         moduleID: MenuBarDisplayModuleID? = nil
     ) -> NSDictionary {
         switch type {
+        case .label:
+            return [
+                "Default": true,
+                "Title": moduleID?.verticalLabel ?? "CDX"
+            ]
+        case .percentText:
+            return [
+                "Default": false,
+                "Preview": ["Value": "72%"]
+            ]
+        case .countdownText:
+            return [
+                "Default": false,
+                "Preview": ["Value": "1:24"]
+            ]
+        case .twoLineText:
+            return [
+                "Default": true,
+                "Preview": ["Value": "72%, 1:24"]
+            ]
+        case .batteryIcon, .ringIcon, .pieIcon:
+            return [
+                "Default": false,
+                "Preview": ["Value": "0.72"]
+            ]
         case .text:
             return ["Default": false]
         case .mini:
@@ -1316,11 +2036,6 @@ private enum CodexStatsWidgetConfig {
             ]
         case .batteryDetails:
             return ["Default": false]
-        case .label:
-            return [
-                "Default": false,
-                "Title": moduleID?.verticalLabel ?? "CDX"
-            ]
         }
     }
 }
@@ -1469,14 +2184,33 @@ final class CodexStatsMenuBarView: NSView {
         }
     }
 
-    func recalculate(_ identifiers: [NSUserInterfaceItemIdentifier]) {
+    fileprivate func recalculate(
+        _ keys: [CodexStatsMenuBarWidgetKey],
+        moduleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender]
+    ) {
         var x = Constants.Widget.spacing
-        identifiers.forEach { identifier in
-            if let view = subviews.first(where: { $0.identifier == identifier }) {
+        keys.enumerated().forEach { index, key in
+            if let view = subviews.first(where: { $0.identifier == key.identifier }) {
                 view.setFrameOrigin(NSPoint(x: x, y: view.frame.origin.y))
-                x = view.frame.origin.x + view.frame.width + Constants.Widget.spacing
+                let nextKey = keys.indices.contains(index + 1) ? keys[index + 1] : nil
+                x = view.frame.origin.x + view.frame.width + spacing(after: key, before: nextKey, moduleRenders: moduleRenders)
             }
         }
+    }
+
+    private func spacing(
+        after key: CodexStatsMenuBarWidgetKey,
+        before nextKey: CodexStatsMenuBarWidgetKey?,
+        moduleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender]
+    ) -> CGFloat {
+        guard let nextKey else {
+            return Constants.Widget.spacing
+        }
+        if key.moduleID == nextKey.moduleID,
+           moduleRenders[key.moduleID]?.mergeWidgets == true {
+            return 0
+        }
+        return Constants.Widget.spacing
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1502,6 +2236,7 @@ final class CodexStatsMenuBar {
     private let view = CodexStatsMenuBarView()
     private var widgets: [CodexStatsMenuBarWidgetKey: WidgetWrapper] = [:]
     private var activeKeys: [CodexStatsMenuBarWidgetKey] = []
+    private var activeModuleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender] = [:]
     var clickHandler: ((NSEvent?) -> Void)? {
         didSet {
             view.clickHandler = clickHandler
@@ -1528,6 +2263,7 @@ final class CodexStatsMenuBar {
         let module = MenuBarDisplayModuleRender(
             id: .fiveHour,
             widgets: types,
+            mergeWidgets: false,
             text: "5H --",
             percentText: "--",
             percent: 0.5,
@@ -1543,12 +2279,19 @@ final class CodexStatsMenuBar {
             updateWidgetHeight(from: button)
         }
 
+        let nextModuleRenders = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0) })
         let nextKeys = modules.flatMap { module in
             module.widgets.map {
                 CodexStatsMenuBarWidgetKey(moduleID: module.id, type: $0)
             }
         }
+        let modulesChanged = nextModuleRenders != activeModuleRenders
+        activeModuleRenders = nextModuleRenders
+        guard nextKeys != activeKeys || modulesChanged else {
+            return
+        }
         guard nextKeys != activeKeys else {
+            recalculateWidth()
             return
         }
 
@@ -1597,6 +2340,20 @@ final class CodexStatsMenuBar {
         let config = CodexStatsWidgetConfig.configuration(for: type, moduleID: moduleID)
         let title = moduleID.statsTitle
         switch type {
+        case .label:
+            return Label(title: title, config: config)
+        case .percentText:
+            return QuotaSingleLineTextWidget(type: .percentText, title: title, item: "percent")
+        case .countdownText:
+            return QuotaSingleLineTextWidget(type: .countdownText, title: title, item: "countdown")
+        case .twoLineText:
+            return QuotaTwoLineTextWidget(title: title)
+        case .batteryIcon:
+            return QuotaBatteryIconWidget(title: title)
+        case .ringIcon:
+            return QuotaIconWidget(type: .ringIcon, title: title)
+        case .pieIcon:
+            return QuotaIconWidget(type: .pieIcon, title: title)
         case .text:
             return TextWidget(title: title, config: config)
         case .mini:
@@ -1609,8 +2366,6 @@ final class CodexStatsMenuBar {
                 Store.shared.set(key: modeKey, value: "percentageAndTime")
             }
             return BatteryDetailsWidget(title: title)
-        case .label:
-            return Label(title: title, config: config)
         }
     }
 
@@ -1618,7 +2373,7 @@ final class CodexStatsMenuBar {
         let buttonHeight = statusItem.button?.bounds.height ?? Constants.Widget.height
         let activeWidgets = activeKeys.compactMap { widgets[$0] }
         let width = activeWidgets.map(\.frame.width).reduce(0, +)
-            + CGFloat(max(0, activeWidgets.count - 1)) * Constants.Widget.spacing
+            + spacingWidth(for: activeKeys)
             + Constants.Widget.spacing * 2
         let itemWidth = max(18, ceil(width))
 
@@ -1627,7 +2382,24 @@ final class CodexStatsMenuBar {
         let y = max(0, floor((buttonHeight - viewHeight) / 2))
         view.setFrameOrigin(NSPoint(x: 0, y: y))
         view.setFrameSize(NSSize(width: itemWidth, height: viewHeight))
-        view.recalculate(activeKeys.map(\.identifier))
+        view.recalculate(activeKeys, moduleRenders: activeModuleRenders)
+    }
+
+    private func spacingWidth(for keys: [CodexStatsMenuBarWidgetKey]) -> CGFloat {
+        guard keys.count > 1 else {
+            return 0
+        }
+
+        return keys.dropLast().enumerated().reduce(CGFloat(0)) { partial, item in
+            let index = item.offset
+            let key = item.element
+            let nextKey = keys[index + 1]
+            if key.moduleID == nextKey.moduleID,
+               activeModuleRenders[key.moduleID]?.mergeWidgets == true {
+                return partial
+            }
+            return partial + Constants.Widget.spacing
+        }
     }
 
     private func updateWidgetHeight(from button: NSStatusBarButton) {
@@ -1644,6 +2416,20 @@ enum CodexStatsWidgetPreviewFactory {
         let config = CodexStatsWidgetConfig.configuration(for: type)
         let widget: WidgetWrapper
         switch type {
+        case .label:
+            widget = Label(title: CodexStatsWidgetConfig.moduleName, config: config)
+        case .percentText:
+            widget = QuotaSingleLineTextWidget(type: .percentText, title: CodexStatsWidgetConfig.moduleName, item: "percent", preview: true)
+        case .countdownText:
+            widget = QuotaSingleLineTextWidget(type: .countdownText, title: CodexStatsWidgetConfig.moduleName, item: "countdown", preview: true)
+        case .twoLineText:
+            widget = QuotaTwoLineTextWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .batteryIcon:
+            widget = QuotaBatteryIconWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .ringIcon:
+            widget = QuotaIconWidget(type: .ringIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .pieIcon:
+            widget = QuotaIconWidget(type: .pieIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .text:
             widget = TextWidget(title: CodexStatsWidgetConfig.moduleName, config: config, preview: true)
         case .mini:
@@ -1652,8 +2438,6 @@ enum CodexStatsWidgetPreviewFactory {
             widget = MemoryWidget(title: CodexStatsWidgetConfig.moduleName, config: config, preview: true)
         case .batteryDetails:
             widget = CodexStatsBatteryDetailsPairWidget(config: config, preview: true)
-        case .label:
-            widget = Label(title: CodexStatsWidgetConfig.moduleName, config: config)
         }
         update(widget, data: data)
         widget.display()
@@ -1670,6 +2454,20 @@ enum CodexStatsWidgetPreviewFactory {
         let widget: WidgetWrapper
 
         switch type {
+        case .label:
+            widget = Label(title: title, config: config)
+        case .percentText:
+            widget = QuotaSingleLineTextWidget(type: .percentText, title: title, item: "percent", preview: preview)
+        case .countdownText:
+            widget = QuotaSingleLineTextWidget(type: .countdownText, title: title, item: "countdown", preview: preview)
+        case .twoLineText:
+            widget = QuotaTwoLineTextWidget(title: title, preview: preview)
+        case .batteryIcon:
+            widget = QuotaBatteryIconWidget(title: title, preview: preview)
+        case .ringIcon:
+            widget = QuotaIconWidget(type: .ringIcon, title: title, preview: preview)
+        case .pieIcon:
+            widget = QuotaIconWidget(type: .pieIcon, title: title, preview: preview)
         case .text:
             widget = TextWidget(title: title, config: config, preview: preview)
         case .mini:
@@ -1682,8 +2480,6 @@ enum CodexStatsWidgetPreviewFactory {
                 Store.shared.set(key: modeKey, value: "percentageAndTime")
             }
             widget = BatteryDetailsWidget(title: title, preview: preview)
-        case .label:
-            widget = Label(title: title, config: config)
         }
 
         return widget
@@ -1693,6 +2489,14 @@ enum CodexStatsWidgetPreviewFactory {
         switch widget {
         case let widget as TextWidget:
             widget.setValue(data.text)
+        case let widget as QuotaSingleLineTextWidget:
+            widget.setModule(data.module(.fiveHour))
+        case let widget as QuotaTwoLineTextWidget:
+            widget.setModule(data.module(.fiveHour))
+        case let widget as QuotaBatteryIconWidget:
+            widget.setModule(data.module(.fiveHour))
+        case let widget as QuotaIconWidget:
+            widget.setModule(data.module(.fiveHour))
         case let widget as CodexStatsMiniPairWidget:
             widget.setData(data)
         case let widget as MemoryWidget:
@@ -1714,6 +2518,14 @@ enum CodexStatsWidgetPreviewFactory {
         switch widget {
         case let widget as TextWidget:
             widget.setValue(module.text)
+        case let widget as QuotaSingleLineTextWidget:
+            widget.setModule(module)
+        case let widget as QuotaTwoLineTextWidget:
+            widget.setModule(module)
+        case let widget as QuotaBatteryIconWidget:
+            widget.setModule(module)
+        case let widget as QuotaIconWidget:
+            widget.setModule(module)
         case let widget as Mini:
             widget.setValue(module.percent)
         case let widget as MemoryWidget:
@@ -1729,6 +2541,20 @@ enum CodexStatsWidgetPreviewFactory {
         let config = CodexStatsWidgetConfig.configuration(for: type)
         let widget: WidgetWrapper
         switch type {
+        case .label:
+            widget = Label(title: CodexStatsWidgetConfig.moduleName, config: config)
+        case .percentText:
+            widget = QuotaSingleLineTextWidget(type: .percentText, title: CodexStatsWidgetConfig.moduleName, item: "percent", preview: true)
+        case .countdownText:
+            widget = QuotaSingleLineTextWidget(type: .countdownText, title: CodexStatsWidgetConfig.moduleName, item: "countdown", preview: true)
+        case .twoLineText:
+            widget = QuotaTwoLineTextWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .batteryIcon:
+            widget = QuotaBatteryIconWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .ringIcon:
+            widget = QuotaIconWidget(type: .ringIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .pieIcon:
+            widget = QuotaIconWidget(type: .pieIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .text:
             widget = TextWidget(title: CodexStatsWidgetConfig.moduleName, config: config, preview: true)
         case .mini:
@@ -1737,41 +2563,30 @@ enum CodexStatsWidgetPreviewFactory {
             widget = MemoryWidget(title: CodexStatsWidgetConfig.moduleName, config: config, preview: true)
         case .batteryDetails:
             widget = CodexStatsBatteryDetailsPairWidget(config: config, preview: true)
-        case .label:
-            widget = Label(title: CodexStatsWidgetConfig.moduleName, config: config)
         }
-        widget.display()
-        widget.layoutSubtreeIfNeeded()
-
-        var width: CGFloat = widget.bounds.width
-        switch widget {
-        case is MemoryWidget:
-            width = widget.bounds.width + 8 + Constants.Widget.spacing*2
-        default:
-            width = widget.bounds.width
-        }
-
-        let r = NSRect(
-            x: -widget.frame.origin.x/2,
-            y: 0,
-            width: width - widget.frame.origin.x,
-            height: widget.bounds.height
-        )
-        return NSImage(data: widget.dataWithPDF(inside: r)) ?? NSImage(size: widget.bounds.size)
+        update(widget, data: data)
+        return selectorImage(from: widget)
     }
 
     static func selectorImage(for type: MenuBarDisplayWidgetType, moduleID: MenuBarDisplayModuleID) -> NSImage {
         let widget = makeWidget(type, moduleID: moduleID, preview: true)
         update(widget, data: .sample, moduleID: moduleID)
+        return selectorImage(from: widget)
+    }
+
+    private static func selectorImage(from widget: WidgetWrapper) -> NSImage {
         widget.display()
         widget.layoutSubtreeIfNeeded()
+        _ = widget.dataWithPDF(inside: widget.bounds)
 
-        var width: CGFloat = widget.bounds.width
+        var width = max(widget.bounds.width, widget.shadowSize.width)
         switch widget {
         case is MemoryWidget:
-            width = widget.bounds.width + 8 + Constants.Widget.spacing*2
+            width += 8 + Constants.Widget.spacing*2
+        case is QuotaBatteryIconWidget:
+            width -= 3
         default:
-            width = widget.bounds.width
+            break
         }
 
         let r = NSRect(
@@ -1782,9 +2597,35 @@ enum CodexStatsWidgetPreviewFactory {
         )
         return NSImage(data: widget.dataWithPDF(inside: r)) ?? NSImage(size: widget.bounds.size)
     }
+
 }
 
-final class CodexStatsWidgetSelectorView: NSStackView {
+private final class CodexStatsSelectorWidget {
+    let moduleID: MenuBarDisplayModuleID
+    let component: MenuBarDisplayComponentDefinition
+    let image: NSImage
+    let isActive: Bool
+    let defaultPosition: Int
+
+    var id: String {
+        "\(moduleID.rawValue)_\(component.type.rawValue)"
+    }
+
+    init(
+        moduleID: MenuBarDisplayModuleID,
+        component: MenuBarDisplayComponentDefinition,
+        isActive: Bool,
+        defaultPosition: Int
+    ) {
+        self.moduleID = moduleID
+        self.component = component
+        self.isActive = isActive
+        self.defaultPosition = defaultPosition
+        self.image = CodexStatsWidgetPreviewFactory.selectorImage(for: component.type, moduleID: moduleID)
+    }
+}
+
+private final class CodexStatsWidgetSelectorView: NSStackView {
     private var stateCallback: () -> Void = {}
     private var moved: Bool = false
 
@@ -1806,8 +2647,7 @@ final class CodexStatsWidgetSelectorView: NSStackView {
     private var separator: NSView?
 
     init(
-        activeComponents: [MenuBarDisplayComponentDefinition],
-        inactiveComponents: [MenuBarDisplayComponentDefinition],
+        widgets: [CodexStatsSelectorWidget],
         onToggle: @escaping (MenuBarDisplayComponentDefinition) -> Void,
         onMove: @escaping (MenuBarDisplayComponentDefinition, MenuBarDisplayComponentDefinition?) -> Void
     ) {
@@ -1822,31 +2662,25 @@ final class CodexStatsWidgetSelectorView: NSStackView {
         )
         self.spacing = Constants.Settings.margin
 
-        let active = activeComponents.enumerated().map { index, component in
-            CodexStatsWidgetSelectorPreview(
-                component: component,
-                image: CodexStatsWidgetPreviewFactory.selectorImage(for: component.type),
-                isActive: true,
-                position: index
-            ) { state in
-                if !state {
-                    onToggle(component)
+        var active: [CodexStatsWidgetSelectorPreview] = []
+        var inactive: [CodexStatsWidgetSelectorPreview] = []
+
+        widgets.forEach { widget in
+            let preview = CodexStatsWidgetSelectorPreview(widget: widget) { state in
+                if state != widget.isActive {
+                    onToggle(widget.component)
                 }
+            }
+
+            if widget.isActive {
+                active.append(preview)
+            } else {
+                inactive.append(preview)
             }
         }
 
-        let inactive = inactiveComponents.enumerated().map { index, component in
-            CodexStatsWidgetSelectorPreview(
-                component: component,
-                image: CodexStatsWidgetPreviewFactory.selectorImage(for: component.type),
-                isActive: false,
-                position: activeComponents.count + index
-            ) { state in
-                if state {
-                    onToggle(component)
-                }
-            }
-        }
+        active.sort { $0.position < $1.position }
+        inactive.sort { $0.position < $1.position }
 
         active.forEach { widget in
             self.addArrangedSubview(widget)
@@ -1891,6 +2725,7 @@ final class CodexStatsWidgetSelectorHostView: NSView {
     private var heightConstraint: NSLayoutConstraint?
 
     func configure(
+        moduleID: MenuBarDisplayModuleID,
         activeComponents: [MenuBarDisplayComponentDefinition],
         inactiveComponents: [MenuBarDisplayComponentDefinition],
         onToggle: @escaping (MenuBarDisplayComponentDefinition) -> Void,
@@ -1898,9 +2733,24 @@ final class CodexStatsWidgetSelectorHostView: NSView {
     ) {
         ensureScrollView()
 
+        let widgets = activeComponents.enumerated().map { index, component in
+            CodexStatsSelectorWidget(
+                moduleID: moduleID,
+                component: component,
+                isActive: true,
+                defaultPosition: index
+            )
+        } + inactiveComponents.enumerated().map { index, component in
+            CodexStatsSelectorWidget(
+                moduleID: moduleID,
+                component: component,
+                isActive: false,
+                defaultPosition: activeComponents.count + index
+            )
+        }
+
         let selector = CodexStatsWidgetSelectorView(
-            activeComponents: activeComponents,
-            inactiveComponents: inactiveComponents,
+            widgets: widgets,
             onToggle: onToggle,
             onMove: onMove
         )
@@ -1973,7 +2823,8 @@ final class CodexStatsWidgetSettingsHostView: NSStackView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: fittingSize.height)
+        let size = super.intrinsicContentSize
+        return NSSize(width: NSView.noIntrinsicMetric, height: size.height)
     }
 
     func configure(moduleID: MenuBarDisplayModuleID, widgets: [MenuBarDisplayWidgetType]) {
@@ -1989,22 +2840,32 @@ final class CodexStatsWidgetSettingsHostView: NSStackView {
         }
         retainedWidgets.removeAll()
 
-        let configurableWidgets = widgets.filter { $0 != .label }
+        let configurableWidgets = widgets.filter {
+            $0 != .label && MenuBarDisplayComponentCatalog.types.contains($0)
+        }
         guard !configurableWidgets.isEmpty else {
             addArrangedSubview(CodexStatsEmptySettingsView("No available widgets to configure"))
             invalidateIntrinsicContentSize()
             return
         }
 
-        configurableWidgets.forEach { type in
+        configurableWidgets.enumerated().forEach { index, type in
             let widget = CodexStatsWidgetPreviewFactory.makeWidget(type, moduleID: moduleID)
             let settingsView = widget.settings()
             bindActionTargets(in: settingsView, to: widget)
             retainedWidgets.append(widget)
+            let image = MenuBarDisplayComponentCatalog.definition(for: type).map {
+                CodexStatsSelectorWidget(
+                    moduleID: moduleID,
+                    component: $0,
+                    isActive: true,
+                    defaultPosition: index
+                ).image
+            } ?? CodexStatsWidgetPreviewFactory.selectorImage(for: type, moduleID: moduleID)
 
             addArrangedSubview(CodexStatsWidgetSettings(
                 title: type.statsWidgetType.name(),
-                image: CodexStatsWidgetPreviewFactory.selectorImage(for: type, moduleID: moduleID),
+                image: image,
                 settingsView: settingsView
             ))
         }
@@ -2114,47 +2975,43 @@ private final class CodexStatsWidgetSelectorPreview: NSStackView {
     private let imageView: NSImageView
 
     private var state: Bool
-    private let component: MenuBarDisplayComponentDefinition
+    private let widget: CodexStatsSelectorWidget
 
     fileprivate var position: Int {
-        get { Store.shared.int(key: "Codex_\(self.component.type.rawValue)_position", defaultValue: 0) }
-        set { Store.shared.set(key: "Codex_\(self.component.type.rawValue)_position", value: newValue) }
+        get { Store.shared.int(key: "\(widget.id)_position", defaultValue: widget.defaultPosition) }
+        set { Store.shared.set(key: "\(widget.id)_position", value: newValue) }
     }
 
     fileprivate init(
-        component: MenuBarDisplayComponentDefinition,
-        image: NSImage,
-        isActive: Bool,
-        position: Int,
+        widget: CodexStatsSelectorWidget,
         _ callback: @escaping (_ status: Bool) -> Void
     ) {
-        self.component = component
+        self.widget = widget
         self.stateCallback = callback
-        self.rgbImage = image
-        self.grayImage = grayscaleImage(image) ?? image
-        self.imageView = NSImageView(frame: NSRect(origin: .zero, size: image.size))
-        self.state = isActive
+        self.rgbImage = widget.image
+        self.grayImage = grayscaleImage(widget.image) ?? widget.image
+        self.imageView = NSImageView(frame: NSRect(origin: .zero, size: widget.image.size))
+        self.state = widget.isActive
 
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: Constants.Widget.height))
 
-        self.position = position
         self.wantsLayer = true
         self.layer?.cornerRadius = 2
         self.layer?.borderColor = NSColor(red: 221/255, green: 221/255, blue: 221/255, alpha: 1).cgColor
         self.layer?.borderWidth = 1
         self.layer?.backgroundColor = NSColor.white.cgColor
 
-        self.identifier = NSUserInterfaceItemIdentifier(rawValue: component.type.rawValue)
+        self.identifier = NSUserInterfaceItemIdentifier(rawValue: widget.component.type.rawValue)
         self.setAccessibilityElement(true)
-        self.toolTip = component.type.statsWidgetType.name()
+        self.toolTip = widget.component.type.statsWidgetType.name()
 
         self.orientation = .vertical
         self.distribution = .fill
         self.alignment = .centerY
         self.spacing = 0
 
-        self.imageView.image = isActive ? self.rgbImage : self.grayImage
-        self.imageView.alphaValue = isActive ? 1 : 0.75
+        self.imageView.image = widget.isActive ? self.rgbImage : self.grayImage
+        self.imageView.alphaValue = widget.isActive ? 1 : 0.75
 
         self.addArrangedSubview(self.imageView)
 
@@ -2211,6 +3068,20 @@ private final class CodexStatsWidgetSelectorPreview: NSStackView {
 private extension MenuBarDisplayWidgetType {
     var statsWidgetType: widget_t {
         switch self {
+        case .label:
+            return .label
+        case .percentText:
+            return .percentText
+        case .countdownText:
+            return .countdownText
+        case .twoLineText:
+            return .twoLineText
+        case .batteryIcon:
+            return .batteryIcon
+        case .ringIcon:
+            return .ringIcon
+        case .pieIcon:
+            return .pieIcon
         case .text:
             return .text
         case .mini:
@@ -2219,8 +3090,6 @@ private extension MenuBarDisplayWidgetType {
             return .memory
         case .batteryDetails:
             return .batteryDetails
-        case .label:
-            return .label
         }
     }
 }
@@ -2229,8 +3098,10 @@ private extension MenuBarDisplayWidgetType {
 
 public class SettingsContainerView: NSStackView {
     public init() {
-        super.init(frame: .zero)
+        super.init(frame: NSRect.zero)
+        self.translatesAutoresizingMaskIntoConstraints = false
         self.orientation = .vertical
+        self.spacing = Constants.Settings.margin
     }
 
     required init?(coder: NSCoder) {
@@ -2239,23 +3110,235 @@ public class SettingsContainerView: NSStackView {
 }
 
 public class PreferencesSection: NSStackView {
-    public init(_ components: [NSView] = []) {
+    private let container: NSStackView = NSStackView()
+    private var subtitleField: NSTextField?
+
+    public init(title: String = "", subtitle: String = "", id: String? = nil, _ components: [NSView] = []) {
         super.init(frame: .zero)
+
         self.orientation = .vertical
-        components.forEach { self.addArrangedSubview($0) }
+        self.spacing = 0
+        if let id {
+            self.identifier = NSUserInterfaceItemIdentifier(id)
+        }
+
+        if title != "" || subtitle != "" {
+            self.addHeader(title: title, subtitle: subtitle)
+        }
+
+        self.container.orientation = .vertical
+        self.container.wantsLayer = true
+        self.container.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.025).cgColor
+        self.container.layer?.cornerRadius = Constants.Settings.margin
+        self.container.edgeInsets = NSEdgeInsets(
+            top: Constants.Settings.margin/1.25,
+            left: Constants.Settings.margin,
+            bottom: Constants.Settings.margin/1.25,
+            right: Constants.Settings.margin
+        )
+        self.container.spacing = Constants.Settings.margin/1.25
+        self.addArrangedSubview(self.container)
+
+        for item in components {
+            self.add(item)
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    public override func updateLayer() {
+        self.container.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.025).cgColor
+    }
+
+    private func addHeader(title: String, subtitle: String) {
+        let view = NSStackView()
+        view.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        let space = NSView()
+        space.widthAnchor.constraint(equalToConstant: 4).isActive = true
+
+        let firstField: NSTextField = TextView()
+        firstField.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        firstField.stringValue = title
+
+        let secondField: NSTextField = TextView()
+        secondField.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        secondField.textColor = .placeholderTextColor
+        secondField.stringValue = subtitle
+        self.subtitleField = secondField
+
+        view.addArrangedSubview(space)
+        view.addArrangedSubview(firstField)
+        view.addArrangedSubview(NSView())
+        view.addArrangedSubview(secondField)
+
+        self.addArrangedSubview(view)
+    }
+
+    public func setSubtitle(_ value: String) {
+        self.subtitleField?.stringValue = value
+    }
+
+    public func add(_ view: NSView) {
+        if !self.container.subviews.isEmpty {
+            self.container.addArrangedSubview(PreferencesSeparator())
+        }
+        self.container.addArrangedSubview(view)
+    }
+
+    public func delete(_ id: String) {
+        let views = self.container.subviews
+        views.enumerated().forEach { (i, v) in
+            guard v.identifier?.rawValue == id else { return }
+            if self.container.subviews.indices.contains(i-1) {
+                let prev = self.container.subviews[i-1]
+                if prev.identifier?.rawValue == "PreferencesSeparator" {
+                    prev.removeFromSuperview()
+                }
+            }
+            v.removeFromSuperview()
+        }
+    }
+
+    public func contains(_ id: String) -> Bool {
+        self.container.subviews.contains(where: { $0.identifier?.rawValue == id })
+    }
+
+    public func setRowVisibility(_ at: Int, newState: Bool) {
+        if at == 0 {
+            self.container.subviews[0].isHidden = !newState
+            if self.container.subviews.count > 1 {
+                self.container.subviews[1].isHidden = !newState
+            }
+            return
+        }
+        for i in self.container.subviews.indices where i/2 == at && Double(i).remainder(dividingBy: 2) == 0 {
+            self.container.subviews[i-1].isHidden = !newState
+            self.container.subviews[i].isHidden = !newState
+        }
+    }
+
+    public func setRowVisibility(_ id: String, newState: Bool) {
+        guard let at = self.container.subviews.firstIndex(where: { $0.identifier?.rawValue == id }) else { return }
+        self.setRowVisibility(at/2, newState: newState)
+    }
+
+    public func setRowVisibility(_ row: PreferencesRow, newState: Bool) {
+        guard let at = self.container.subviews.firstIndex(where: { $0 == row }) else { return }
+        self.setRowVisibility(at/2, newState: newState)
+    }
+
+    public func findRow(_ id: String) -> PreferencesRow? {
+        let rows: [PreferencesRow] = self.container.subviews.filter({ $0 is PreferencesRow }).compactMap({ $0 as? PreferencesRow })
+        return rows.first(where: { $0.identifier?.rawValue == id })
+    }
+}
+
+private class PreferencesSeparator: NSView {
+    public init() {
+        super.init(frame: .zero)
+        self.wantsLayer = true
+        self.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.05).cgColor
+        self.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        self.identifier = NSUserInterfaceItemIdentifier("PreferencesSeparator")
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func updateLayer() {
+        self.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.05).cgColor
+    }
 }
 
 public class PreferencesRow: NSStackView {
-    public init(_ title: String, component: NSView) {
+    private var helpCallback: (() -> Void)?
+
+    public init(_ title: String? = nil, _ description: String? = nil, id: String? = nil, component: NSView, help: (() -> Void)? = nil) {
+        self.helpCallback = help
+
         super.init(frame: .zero)
+
         self.orientation = .horizontal
-        self.addArrangedSubview(NSTextField(labelWithString: title))
+        self.distribution = .fill
+        self.alignment = .centerY
+        self.edgeInsets = NSEdgeInsets(top: Constants.Settings.margin/2, left: 0, bottom: (Constants.Settings.margin/2) - 1, right: 0)
+        self.spacing = 0
+        if let id {
+            self.identifier = NSUserInterfaceItemIdentifier(id)
+        }
+
+        self.addArrangedSubview(self.text(title, description))
+        if help != nil {
+            let helpBtn = NSButton()
+            helpBtn.bezelStyle = .helpButton
+            helpBtn.controlSize = .small
+            helpBtn.title = ""
+            helpBtn.action = #selector(self.help)
+            helpBtn.target = self
+            let space = NSView()
+            space.widthAnchor.constraint(equalToConstant: 5).isActive = true
+            self.addArrangedSubview(space)
+            self.addArrangedSubview(helpBtn)
+        }
+        self.addArrangedSubview(NSView())
         self.addArrangedSubview(component)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public func replaceComponent(with view: NSView) {
+        self.subviews.removeLast()
+        self.addArrangedSubview(view)
+    }
+
+    fileprivate func text(_ title: String? = nil, _ description: String? = nil) -> NSView {
+        let view: NSStackView = NSStackView()
+        view.orientation = .vertical
+        view.spacing = 0
+
+        if let title {
+            let field: NSTextField = TextView()
+            field.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+            field.stringValue = title
+            view.addArrangedSubview(field)
+        }
+
+        if let description {
+            let field: NSTextField = TextView()
+            field.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+            field.textColor = .secondaryLabelColor
+            field.stringValue = description
+            view.addArrangedSubview(field)
+            view.addArrangedSubview(NSView())
+            view.alignment = .leading
+        }
+
+        return view
+    }
+
+    @objc private func help() {
+        self.helpCallback?()
+    }
+}
+
+public class TextView: NSTextField {
+    public override init(frame: NSRect = .zero) {
+        super.init(frame: frame)
+
+        self.isEditable = false
+        self.isSelectable = false
+        self.isBezeled = false
+        self.wantsLayer = true
+        self.textColor = .labelColor
+        self.backgroundColor = .clear
+        self.canDrawSubviewsIntoLayer = true
+        self.alignment = .natural
     }
 
     required init?(coder: NSCoder) {
@@ -2272,6 +3355,18 @@ public func switchView(action: Selector, state: Bool) -> NSView {
     view.state = state ? .on : .off
     view.action = action
     return view
+}
+
+public func toggleNSControlState(_ control: NSControl?, state: NSControl.StateValue) {
+    if #available(macOS 10.15, *) {
+        if let checkbox = control as? NSSwitch {
+            checkbox.state = state
+        }
+    } else {
+        if let checkbox = control as? NSButton {
+            checkbox.state = state
+        }
+    }
 }
 
 public func colorSelectView(action: Selector, items: [SColor], selected: String) -> NSView {
@@ -2297,7 +3392,15 @@ public func selectView(action: Selector, items: [KeyValue_t], selected: String) 
 }
 
 public func controlState(_ sender: NSControl) -> Bool {
-    (sender as? NSButton)?.state == .on
+    var state: NSControl.StateValue
+
+    if #available(macOS 10.15, *) {
+        state = sender is NSSwitch ? (sender as! NSSwitch).state : .off
+    } else {
+        state = sender is NSButton ? (sender as! NSButton).state : .off
+    }
+
+    return state == .on
 }
 
 internal func grayscaleImage(_ image: NSImage) -> NSImage? {
@@ -2350,6 +3453,30 @@ private extension Double {
             default:
                 return thirdColor
             }
+        }
+    }
+
+    func batteryColor(color: Bool = false, lowPowerMode: Bool? = nil) -> NSColor {
+        if let mode = lowPowerMode, mode {
+            return NSColor.systemOrange
+        }
+
+        switch self {
+        case 0.2...0.4:
+            if !color {
+                return NSColor.textColor
+            }
+            return NSColor.systemOrange
+        case 0.4...1:
+            if self == 1 {
+                return NSColor.textColor
+            }
+            if !color {
+                return NSColor.textColor
+            }
+            return NSColor.systemGreen
+        default:
+            return NSColor.systemRed
         }
     }
 

@@ -243,6 +243,7 @@ struct MenuBarDisplayModuleConfiguration: Codable, Equatable, Identifiable {
     var id: MenuBarDisplayModuleID
     var isEnabled: Bool
     var widgets: [MenuBarDisplayWidgetType]
+    var mergeWidgets: Bool
     var popupEnabled: Bool
     var notificationsEnabled: Bool
 
@@ -250,10 +251,46 @@ struct MenuBarDisplayModuleConfiguration: Codable, Equatable, Identifiable {
         MenuBarDisplayModuleConfiguration(
             id: id,
             isEnabled: true,
-            widgets: [.batteryDetails],
+            widgets: [.label, .twoLineText],
+            mergeWidgets: false,
             popupEnabled: true,
             notificationsEnabled: true
         )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case isEnabled
+        case widgets
+        case mergeWidgets
+        case popupEnabled
+        case notificationsEnabled
+    }
+
+    init(
+        id: MenuBarDisplayModuleID,
+        isEnabled: Bool,
+        widgets: [MenuBarDisplayWidgetType],
+        mergeWidgets: Bool,
+        popupEnabled: Bool,
+        notificationsEnabled: Bool
+    ) {
+        self.id = id
+        self.isEnabled = isEnabled
+        self.widgets = widgets
+        self.mergeWidgets = mergeWidgets
+        self.popupEnabled = popupEnabled
+        self.notificationsEnabled = notificationsEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(MenuBarDisplayModuleID.self, forKey: .id)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        widgets = try container.decodeIfPresent([MenuBarDisplayWidgetType].self, forKey: .widgets) ?? Self.default(id).widgets
+        mergeWidgets = try container.decodeIfPresent(Bool.self, forKey: .mergeWidgets) ?? Self.default(id).mergeWidgets
+        popupEnabled = try container.decodeIfPresent(Bool.self, forKey: .popupEnabled) ?? true
+        notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
     }
 }
 
@@ -328,7 +365,8 @@ struct MenuBarDisplayConfiguration: Codable, Equatable {
 
     static func normalizedWidgets(_ widgets: [MenuBarDisplayWidgetType]) -> [MenuBarDisplayWidgetType] {
         var seen: Set<MenuBarDisplayWidgetType> = []
-        return widgets.filter { widget in
+        let modernWidgets = widgets.flatMap(\.modernReplacement)
+        return modernWidgets.filter { widget in
             guard MenuBarDisplayComponentCatalog.types.contains(widget) else {
                 return false
             }
@@ -337,6 +375,23 @@ struct MenuBarDisplayConfiguration: Codable, Equatable {
             }
             seen.insert(widget)
             return true
+        }
+    }
+}
+
+private extension MenuBarDisplayWidgetType {
+    var modernReplacement: [MenuBarDisplayWidgetType] {
+        switch self {
+        case .text:
+            return [.percentText]
+        case .mini:
+            return [.percentText]
+        case .memory:
+            return [.twoLineText]
+        case .batteryDetails:
+            return [.twoLineText]
+        default:
+            return [self]
         }
     }
 }
@@ -352,6 +407,7 @@ struct MenuBarDisplaySnapshot {
 struct MenuBarDisplayModuleRender: Equatable, Identifiable {
     var id: MenuBarDisplayModuleID
     var widgets: [MenuBarDisplayWidgetType]
+    var mergeWidgets: Bool
     var text: String
     var percentText: String
     var percent: Double
@@ -513,6 +569,15 @@ final class MenuBarDisplayStore: ObservableObject {
         }
     }
 
+    func setMergeWidgets(_ value: Bool, in moduleID: MenuBarDisplayModuleID) {
+        guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
+            return
+        }
+
+        configuration.modules[index].mergeWidgets = value
+        save()
+    }
+
     func setPopup(_ value: Bool, in moduleID: MenuBarDisplayModuleID) {
         guard let index = configuration.modules.firstIndex(where: { $0.id == moduleID }) else {
             return
@@ -632,17 +697,44 @@ private extension MenuBarDisplayModuleConfiguration {
         let resetMinutes = meter.resetDate.map { max(0, Int($0.timeIntervalSinceNow / 60)) }
         let resetText = meter.resetDate.map { shortDuration(until: $0) } ?? "--"
         let label = showDescriptiveLabels ? id.descriptiveLabel : id.shortLabel
+        let text = textSummary(
+            label: label,
+            percentText: percentText,
+            resetText: resetText
+        )
 
         return MenuBarDisplayModuleRender(
             id: id,
             widgets: widgets,
-            text: "\(label) \(percentText)",
+            mergeWidgets: mergeWidgets,
+            text: text,
             percentText: percentText,
             percent: percent,
             percentage: percentage,
             resetMinutes: resetMinutes,
             resetText: resetText
         )
+    }
+
+    func textSummary(label: String, percentText: String, resetText: String) -> String {
+        var parts: [String] = []
+
+        widgets.forEach { widget in
+            switch widget {
+            case .label:
+                parts.append(label)
+            case .percentText, .mini, .text:
+                parts.append(percentText)
+            case .countdownText:
+                parts.append(resetText)
+            case .twoLineText, .memory, .batteryDetails:
+                parts.append("\(percentText) \(resetText)")
+            case .batteryIcon, .ringIcon, .pieIcon:
+                break
+            }
+        }
+
+        return parts.isEmpty ? "\(label) \(percentText)" : parts.joined(separator: " ")
     }
 
     func shortDuration(until date: Date, now: Date = Date()) -> String {

@@ -1,11 +1,19 @@
 import Foundation
 
 enum MenuBarDisplayWidgetType: String, CaseIterable, Codable, Identifiable {
+    case label = "label"
+    case percentText = "percent_text"
+    case countdownText = "countdown_text"
+    case twoLineText = "two_line_text"
+    case batteryIcon = "battery_icon"
+    case ringIcon = "ring_icon"
+    case pieIcon = "pie_icon"
+
+    // Legacy Stats-style combined widgets kept for decoding older preferences.
     case text = "text"
     case mini = "mini"
     case memory = "memory"
     case batteryDetails = "battery_details"
-    case label = "label"
 
     var id: String {
         rawValue
@@ -23,39 +31,51 @@ struct MenuBarDisplayComponentDefinition: Identifiable, Equatable {
 }
 
 enum MenuBarDisplayComponentPreview: Equatable {
-    case text
-    case mini
-    case memory
-    case batteryDetails
     case label
+    case percentText
+    case countdownText
+    case twoLineText
+    case batteryIcon
+    case ringIcon
+    case pieIcon
 }
 
 enum MenuBarDisplayComponentCatalog {
     static let all: [MenuBarDisplayComponentDefinition] = [
         MenuBarDisplayComponentDefinition(
-            type: .memory,
-            title: "Memory widget",
-            preview: .memory
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .text,
-            title: "Text widget",
-            preview: .text
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .mini,
-            title: "Mini widget",
-            preview: .mini
-        ),
-        MenuBarDisplayComponentDefinition(
-            type: .batteryDetails,
-            title: "Battery details widget",
-            preview: .batteryDetails
-        ),
-        MenuBarDisplayComponentDefinition(
             type: .label,
-            title: "Label widget",
+            title: "Scope label widget",
             preview: .label
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .percentText,
+            title: "Percent text widget",
+            preview: .percentText
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .countdownText,
+            title: "Countdown text widget",
+            preview: .countdownText
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .twoLineText,
+            title: "Two-line text widget",
+            preview: .twoLineText
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .batteryIcon,
+            title: "Battery icon widget",
+            preview: .batteryIcon
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .ringIcon,
+            title: "Ring icon widget",
+            preview: .ringIcon
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .pieIcon,
+            title: "Pie icon widget",
+            preview: .pieIcon
         )
     ]
 

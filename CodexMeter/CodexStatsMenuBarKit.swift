@@ -2227,6 +2227,25 @@ private struct CodexStatsMenuBarWidgetKey: Hashable {
     }
 }
 
+private enum CodexStatsMenuBarSpacing {
+    static var widget: CGFloat { Constants.Widget.spacing }
+    static var module: CGFloat { Constants.Widget.spacing * 2 }
+
+    static func after(
+        _ key: CodexStatsMenuBarWidgetKey,
+        before nextKey: CodexStatsMenuBarWidgetKey?,
+        moduleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender]
+    ) -> CGFloat {
+        guard let nextKey else {
+            return widget
+        }
+        guard key.moduleID == nextKey.moduleID else {
+            return module
+        }
+        return moduleRenders[key.moduleID]?.mergeWidgets == true ? widget : module
+    }
+}
+
 final class CodexStatsMenuBarView: NSView {
     var clickHandler: ((NSEvent?) -> Void)?
 
@@ -2249,24 +2268,13 @@ final class CodexStatsMenuBarView: NSView {
             if let view = subviews.first(where: { $0.identifier == key.identifier }) {
                 view.setFrameOrigin(NSPoint(x: x, y: view.frame.origin.y))
                 let nextKey = keys.indices.contains(index + 1) ? keys[index + 1] : nil
-                x = view.frame.origin.x + view.frame.width + spacing(after: key, before: nextKey, moduleRenders: moduleRenders)
+                x = view.frame.origin.x + view.frame.width + CodexStatsMenuBarSpacing.after(
+                    key,
+                    before: nextKey,
+                    moduleRenders: moduleRenders
+                )
             }
         }
-    }
-
-    private func spacing(
-        after key: CodexStatsMenuBarWidgetKey,
-        before nextKey: CodexStatsMenuBarWidgetKey?,
-        moduleRenders: [MenuBarDisplayModuleID: MenuBarDisplayModuleRender]
-    ) -> CGFloat {
-        guard let nextKey else {
-            return Constants.Widget.spacing
-        }
-        if key.moduleID == nextKey.moduleID,
-           moduleRenders[key.moduleID]?.mergeWidgets == true {
-            return 0
-        }
-        return Constants.Widget.spacing
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -2464,11 +2472,11 @@ final class CodexStatsMenuBar {
             let index = item.offset
             let key = item.element
             let nextKey = keys[index + 1]
-            if key.moduleID == nextKey.moduleID,
-               activeModuleRenders[key.moduleID]?.mergeWidgets == true {
-                return partial
-            }
-            return partial + Constants.Widget.spacing
+            return partial + CodexStatsMenuBarSpacing.after(
+                key,
+                before: nextKey,
+                moduleRenders: activeModuleRenders
+            )
         }
     }
 

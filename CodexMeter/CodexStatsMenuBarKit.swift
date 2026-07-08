@@ -2913,8 +2913,8 @@ private final class CodexStatsSelectorWidget {
 }
 
 private final class CodexStatsWidgetSelectorView: NSStackView {
-    private var stateCallback: () -> Void = {}
     private var moved: Bool = false
+    private let onMove: (MenuBarDisplayComponentDefinition, MenuBarDisplayComponentDefinition?) -> Void
 
     private var background: NSVisualEffectView = {
         let view = NSVisualEffectView(frame: .zero)
@@ -2938,9 +2938,12 @@ private final class CodexStatsWidgetSelectorView: NSStackView {
         onToggle: @escaping (MenuBarDisplayComponentDefinition) -> Void,
         onMove: @escaping (MenuBarDisplayComponentDefinition, MenuBarDisplayComponentDefinition?) -> Void
     ) {
+        self.onMove = onMove
+
         super.init(frame: NSRect.zero)
 
         self.translatesAutoresizingMaskIntoConstraints = false
+        self.wantsLayer = true
         self.edgeInsets = NSEdgeInsets(
             top: Constants.Settings.margin,
             left: Constants.Settings.margin,
@@ -3002,6 +3005,160 @@ private final class CodexStatsWidgetSelectorView: NSStackView {
     override func updateLayer() {
         self.background.setFrameSize(self.frame.size)
         self.separator?.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(isDarkMode ? 0.35 : 0.15).cgColor
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard !self.moved else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        guard let target = preview(at: location),
+              let targetIndex = index(of: target),
+              let separatorIndex = separatorIndex()
+        else {
+            super.mouseUp(with: event)
+            return
+        }
+
+        toggle(target, from: targetIndex, separatorIndex: separatorIndex)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        self.moved = false
+        let location = convert(event.locationInWindow, from: nil)
+        guard let target = preview(at: location),
+              let window = self.window
+        else {
+            super.mouseDown(with: event)
+            return
+        }
+
+        let copy = CodexStatsViewCopy(target)
+        copy.zPosition = 2
+        copy.transform = CATransform3DMakeScale(0.9, 0.9, 1)
+
+        target.subviews.forEach { $0.isHidden = true }
+        self.layer?.addSublayer(copy)
+
+        defer {
+            copy.removeFromSuperlayer()
+            target.subviews.forEach { $0.isHidden = false }
+        }
+
+        var newIndex = -1
+        let originCenter = target.frame.midX
+        let originX = target.frame.origin.x
+        let startX = convert(event.locationInWindow, from: nil).x
+
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: 1e6, mode: .eventTracking) { event, stop in
+            guard let event else {
+                stop.pointee = true
+                return
+            }
+
+            if event.type == .leftMouseDragged {
+                let currentX = self.convert(event.locationInWindow, from: nil).x
+                let diff = currentX - startX
+
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                copy.frame.origin.x = originX + diff
+                CATransaction.commit()
+
+                let reordered = self.arrangedSubviews.map {
+                    (view: $0, x: $0 !== target ? $0.frame.midX : originCenter + diff)
+                }.sorted { $0.x < $1.x }.map(\.view)
+
+                guard let nextIndex = reordered.firstIndex(where: { $0 === target }),
+                      let previousIndex = self.index(of: target)
+                else {
+                    stop.pointee = true
+                    return
+                }
+
+                if nextIndex != previousIndex && nextIndex < self.arrangedSubviews.count - 1 {
+                    newIndex = nextIndex
+                    self.move(target, to: nextIndex)
+                    self.layoutSubtreeIfNeeded()
+                    self.syncPositions()
+                }
+
+                self.moved = abs(diff) > 1
+            } else {
+                if self.moved || newIndex != -1 {
+                    self.finishDragging(target)
+                } else if let targetIndex = self.index(of: target),
+                          let separatorIndex = self.separatorIndex() {
+                    self.toggle(target, from: targetIndex, separatorIndex: separatorIndex)
+                }
+                self.moved = true
+                stop.pointee = true
+            }
+        }
+    }
+
+    private func finishDragging(_ target: CodexStatsWidgetSelectorPreview) {
+        guard let targetIndex = index(of: target),
+              let separatorIndex = separatorIndex()
+        else {
+            return
+        }
+
+        let isActive = targetIndex < separatorIndex
+        if isActive != target.isActive {
+            target.status(isActive)
+        }
+
+        if isActive {
+            onMove(target.component, nextActiveComponent(after: target))
+        }
+    }
+
+    private func preview(at point: NSPoint) -> CodexStatsWidgetSelectorPreview? {
+        arrangedSubviews.first { view in
+            view.hitTest(point) != nil
+        } as? CodexStatsWidgetSelectorPreview
+    }
+
+    private func index(of view: NSView) -> Int? {
+        arrangedSubviews.firstIndex { $0 === view }
+    }
+
+    private func separatorIndex() -> Int? {
+        arrangedSubviews.firstIndex { $0.identifier?.rawValue == "separator" }
+    }
+
+    private func move(_ view: NSView, to index: Int) {
+        removeArrangedSubview(view)
+        view.removeFromSuperviewWithoutNeedingDisplay()
+        insertArrangedSubview(view, at: index)
+    }
+
+    private func toggle(
+        _ target: CodexStatsWidgetSelectorPreview,
+        from targetIndex: Int,
+        separatorIndex: Int
+    ) {
+        move(target, to: separatorIndex)
+        syncPositions()
+        target.status(separatorIndex < targetIndex)
+    }
+
+    private func syncPositions() {
+        arrangedSubviews.compactMap { $0 as? CodexStatsWidgetSelectorPreview }.enumerated().forEach { index, preview in
+            preview.position = index
+        }
+    }
+
+    private func nextActiveComponent(after target: CodexStatsWidgetSelectorPreview) -> MenuBarDisplayComponentDefinition? {
+        guard let targetIndex = index(of: target),
+              let separatorIndex = separatorIndex()
+        else {
+            return nil
+        }
+
+        return arrangedSubviews[(targetIndex + 1)..<separatorIndex]
+            .compactMap { $0 as? CodexStatsWidgetSelectorPreview }
+            .first?
+            .component
     }
 }
 
@@ -3291,6 +3448,14 @@ private final class CodexStatsWidgetSelectorPreview: NSStackView {
     private var state: Bool
     private let widget: CodexStatsSelectorWidget
 
+    fileprivate var component: MenuBarDisplayComponentDefinition {
+        widget.component
+    }
+
+    fileprivate var isActive: Bool {
+        state
+    }
+
     fileprivate var position: Int {
         get { Store.shared.int(key: "\(widget.id)_position", defaultValue: widget.defaultPosition) }
         set { Store.shared.set(key: "\(widget.id)_position", value: newValue) }
@@ -3358,10 +3523,6 @@ private final class CodexStatsWidgetSelectorPreview: NSStackView {
         self.imageView.alphaValue = newState ? 1 : 0.8
     }
 
-    override func mouseUp(with event: NSEvent) {
-        self.status(!self.state)
-    }
-
     override func mouseEntered(with: NSEvent) {
         NSCursor.pointingHand.set()
         if !self.state {
@@ -3376,6 +3537,23 @@ private final class CodexStatsWidgetSelectorPreview: NSStackView {
             self.imageView.image = self.grayImage
             self.imageView.alphaValue = 0.8
         }
+    }
+}
+
+private final class CodexStatsViewCopy: CALayer {
+    init(_ view: NSView) {
+        super.init()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return
+        }
+
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        frame = view.frame
+        contents = bitmap.cgImage
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
 

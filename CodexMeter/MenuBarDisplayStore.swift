@@ -413,6 +413,7 @@ struct MenuBarDisplayModuleRender: Equatable, Identifiable {
     var percent: Double
     var percentage: Double?
     var resetMinutes: Int?
+    var resetDate: Date?
     var resetText: String
 }
 
@@ -712,6 +713,7 @@ private extension MenuBarDisplayModuleConfiguration {
             percent: percent,
             percentage: percentage,
             resetMinutes: resetMinutes,
+            resetDate: meter.resetDate,
             resetText: resetText
         )
     }

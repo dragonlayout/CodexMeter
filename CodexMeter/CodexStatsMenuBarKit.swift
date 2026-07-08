@@ -187,6 +187,7 @@ internal let QuotaPercentModes: [KeyValue_t] = [
 internal let QuotaTextLineItems: [KeyValue_t] = [
     KeyValue_t(key: "percent", value: "Percentage"),
     KeyValue_t(key: "countdown", value: "Countdown"),
+    KeyValue_t(key: "resetdate", value: "Reset date"),
     KeyValue_t(key: "hidden", value: "Hidden")
 ]
 
@@ -1172,6 +1173,8 @@ private enum CodexQuotaWidgetFormatter {
             return percentText(module: module, mode: percentMode)
         case "countdown":
             return countdownText(module: module, format: timeFormat)
+        case "resetdate":
+            return resetDateText(module: module)
         default:
             return ""
         }
@@ -1222,6 +1225,23 @@ private enum CodexQuotaWidgetFormatter {
             return remainingMinutes > 0 ? "\(hours)H\(remainingMinutes)M" : "\(hours)H"
         }
         return "\(max(1, remainingMinutes))M"
+    }
+
+    static func resetDateText(module: MenuBarDisplayModuleRender) -> String {
+        guard let resetDate = module.resetDate else {
+            return "n/a"
+        }
+        if module.id == .weekly || !Calendar.current.isDateInToday(resetDate) {
+            return formatted(resetDate, dateFormat: "MM/dd")
+        }
+        return formatted(resetDate, dateFormat: "HH:mm")
+    }
+
+    private static func formatted(_ date: Date, dateFormat: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = dateFormat
+        return formatter.string(from: date)
     }
 
     static func color(_ colorState: SColor, value: Double? = nil, reversed: Bool = true) -> NSColor {
@@ -2079,6 +2099,7 @@ struct CodexStatsWidgetData: Equatable {
                 percent: 0.10,
                 percentage: 0.10,
                 resetMinutes: 84,
+                resetDate: Date().addingTimeInterval(TimeInterval(84 * 60)),
                 resetText: "1h 24m"
             ),
             .weekly: MenuBarDisplayModuleRender(
@@ -2090,6 +2111,7 @@ struct CodexStatsWidgetData: Equatable {
                 percent: 0.68,
                 percentage: 0.68,
                 resetMinutes: 8_940,
+                resetDate: Date().addingTimeInterval(TimeInterval(8_940 * 60)),
                 resetText: "6d 5h"
             )
         ]
@@ -2164,6 +2186,7 @@ struct CodexStatsWidgetData: Equatable {
             percent: 0.5,
             percentage: nil,
             resetMinutes: nil,
+            resetDate: nil,
             resetText: "--"
         )
     }
@@ -2221,6 +2244,7 @@ struct CodexStatsWidgetData: Equatable {
             percent: percent,
             percentage: percentage,
             resetMinutes: resetMinutes,
+            resetDate: meter.resetDate,
             resetText: resetText
         )
     }
@@ -2535,6 +2559,7 @@ final class CodexStatsMenuBar {
             percent: 0.5,
             percentage: nil,
             resetMinutes: nil,
+            resetDate: nil,
             resetText: "--"
         )
         setModules(types.isEmpty ? [] : [module])

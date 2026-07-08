@@ -1397,7 +1397,7 @@ final class QuotaTwoLineTextWidget: WidgetWrapper {
         let font = NSFont.systemFont(ofSize: 9, weight: .regular)
         let rowHeight = self.frame.height / 2
         let style = NSMutableParagraphStyle()
-        style.alignment = .center
+        style.alignment = .left
         let attributes = [
             NSAttributedString.Key.font: font,
             NSAttributedString.Key.foregroundColor: NSColor.textColor,

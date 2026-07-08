@@ -6,6 +6,7 @@ enum MenuBarDisplayWidgetType: String, CaseIterable, Codable, Identifiable {
     case countdownText = "countdown_text"
     case twoLineText = "two_line_text"
     case batteryIcon = "battery_icon"
+    case verticalBatteryIcon = "vertical_battery_icon"
     case ringIcon = "ring_icon"
     case pieIcon = "pie_icon"
 
@@ -36,6 +37,7 @@ enum MenuBarDisplayComponentPreview: Equatable {
     case countdownText
     case twoLineText
     case batteryIcon
+    case verticalBatteryIcon
     case ringIcon
     case pieIcon
 }
@@ -66,6 +68,11 @@ enum MenuBarDisplayComponentCatalog {
             type: .batteryIcon,
             title: "Battery icon widget",
             preview: .batteryIcon
+        ),
+        MenuBarDisplayComponentDefinition(
+            type: .verticalBatteryIcon,
+            title: "Bar chart widget",
+            preview: .verticalBatteryIcon
         ),
         MenuBarDisplayComponentDefinition(
             type: .ringIcon,

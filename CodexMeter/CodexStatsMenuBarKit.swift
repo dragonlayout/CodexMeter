@@ -315,6 +315,7 @@ public enum widget_t: String {
     case countdownText = "countdown_text"
     case twoLineText = "two_line_text"
     case batteryIcon = "battery_icon"
+    case verticalBatteryIcon = "vertical_battery_icon"
     case ringIcon = "ring_icon"
     case pieIcon = "pie_icon"
 
@@ -331,6 +332,7 @@ public enum widget_t: String {
         case .countdownText: return localizedString("Countdown text widget")
         case .twoLineText: return localizedString("Two-line text widget")
         case .batteryIcon: return localizedString("Battery icon widget")
+        case .verticalBatteryIcon: return localizedString("Bar chart widget")
         case .ringIcon: return localizedString("Ring icon widget")
         case .pieIcon: return localizedString("Pie icon widget")
         case .mini: return localizedString("Mini widget")
@@ -1543,14 +1545,22 @@ final class QuotaTwoLineTextWidget: WidgetWrapper {
 final class QuotaBatteryIconWidget: WidgetWrapper {
     private var colorState: Bool = false
     private var xlSizeState: Bool = false
+    private var barLabelState: Bool = false
+    private var barBoxState: Bool = true
+    private var barFrameState: Bool = false
+    private var barColorState: SColor = .systemAccent
+    private var barBoxSettingsView: NSSwitch?
+    private var barFrameSettingsView: NSSwitch?
+    private var barLabelCharts: [NSAttributedString] = []
     private var percentage: Double?
     private var currentModule: MenuBarDisplayModuleRender?
 
-    init(title: String, preview: Bool = false) {
-        super.init(.batteryIcon, title: title, frame: CGRect(
+    init(type: widget_t = .batteryIcon, title: String, preview: Bool = false) {
+        let initialWidth: CGFloat = type == .verticalBatteryIcon ? 10 : 30
+        super.init(type, title: title, frame: CGRect(
             x: Constants.Widget.margin.x,
             y: Constants.Widget.margin.y,
-            width: 30 + (2*Constants.Widget.margin.x),
+            width: initialWidth + (2*Constants.Widget.margin.x),
             height: Constants.Widget.height - (2*Constants.Widget.margin.y)
         ))
 
@@ -1560,8 +1570,28 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
             self.percentage = 0.72
             self.colorState = false
         } else {
-            self.colorState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_color", defaultValue: self.colorState)
-            self.xlSizeState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_xlSize", defaultValue: self.xlSizeState)
+            if type == .verticalBatteryIcon {
+                self.barLabelState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_label", defaultValue: self.barLabelState)
+                self.barBoxState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_box", defaultValue: self.barBoxState)
+                self.barFrameState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_frame", defaultValue: self.barFrameState)
+                self.barColorState = SColor.fromString(Store.shared.string(key: "\(self.title)_\(self.type.rawValue)_color", defaultValue: self.barColorState.key))
+            } else {
+                self.colorState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_color", defaultValue: self.colorState)
+                self.xlSizeState = Store.shared.bool(key: "\(self.title)_\(self.type.rawValue)_xlSize", defaultValue: self.xlSizeState)
+            }
+        }
+
+        if type == .verticalBatteryIcon {
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 7, weight: .regular),
+                .foregroundColor: NSColor.textColor,
+                .paragraphStyle: style
+            ]
+            for char in String(self.title.prefix(3)).uppercased().reversed() {
+                self.barLabelCharts.append(NSAttributedString(string: "\(char)", attributes: attributes))
+            }
         }
     }
 
@@ -1571,6 +1601,11 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+
+        if type == .verticalBatteryIcon {
+            drawBarChart()
+            return
+        }
 
         var width: CGFloat = 0
         var x: CGFloat = 0
@@ -1646,6 +1681,73 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
         self.setWidth(width)
     }
 
+    private func drawBarChart() {
+        let value = max(0, min(1, percentage ?? 0))
+        var width: CGFloat = Constants.Widget.margin.x*2
+        var x: CGFloat = 0
+        let lineWidth = 1 / (NSScreen.main?.backingScaleFactor ?? 1)
+        let offset = lineWidth / 2
+
+        width += 10 + (offset*2)
+
+        if barLabelState {
+            let letterHeight = frame.height / 3
+            let letterWidth: CGFloat = 6
+
+            var yMargin: CGFloat = 0
+            for char in barLabelCharts {
+                char.draw(with: CGRect(x: x, y: yMargin, width: letterWidth, height: letterHeight))
+                yMargin += letterHeight
+            }
+
+            width += letterWidth + Constants.Widget.spacing
+            x = letterWidth + Constants.Widget.spacing
+        }
+
+        let box = NSBezierPath(roundedRect: NSRect(
+            x: x + offset,
+            y: offset,
+            width: width - x - (offset*2) - (Constants.Widget.margin.x*2),
+            height: frame.size.height - (offset*2)
+        ), xRadius: 2, yRadius: 2)
+
+        if barBoxState {
+            (isDarkMode ? NSColor.white : NSColor.black).set()
+            box.stroke()
+            box.fill()
+        }
+
+        let partition = NSBezierPath(rect: NSRect(
+            x: x + offset,
+            y: offset,
+            width: box.bounds.width,
+            height: box.bounds.height * CGFloat(value)
+        ))
+        switch barColorState {
+        case .systemAccent:
+            NSColor.controlAccentColor.set()
+        case .utilization:
+            value.usageColor(reversed: true).set()
+        case .monochrome:
+            if barBoxState {
+                (isDarkMode ? NSColor.black : NSColor.white).set()
+            } else {
+                (isDarkMode ? NSColor.white : NSColor.black).set()
+            }
+        default:
+            (barColorState.additional as? NSColor ?? .controlAccentColor).set()
+        }
+        partition.fill()
+
+        if barBoxState || barFrameState {
+            (isDarkMode ? NSColor.white : NSColor.black).set()
+            box.lineWidth = lineWidth
+            box.stroke()
+        }
+
+        setWidth(width)
+    }
+
     func setModule(_ module: MenuBarDisplayModuleRender) {
         currentModule = module
         let nextValue = module.percentage
@@ -1657,6 +1759,10 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
     }
 
     public override func settings() -> NSView {
+        if type == .verticalBatteryIcon {
+            return barChartSettings()
+        }
+
         let view = SettingsContainerView()
 
         view.addArrangedSubview(PreferencesSection([
@@ -1673,6 +1779,42 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
         return view
     }
 
+    private func barChartSettings() -> NSView {
+        let view = SettingsContainerView()
+        let box = switchView(
+            action: #selector(self.toggleBarBox),
+            state: self.barBoxState
+        ) as? NSSwitch
+        self.barBoxSettingsView = box
+        let frame = switchView(
+            action: #selector(self.toggleBarFrame),
+            state: self.barFrameState
+        ) as? NSSwitch
+        self.barFrameSettingsView = frame
+
+        view.addArrangedSubview(PreferencesSection([
+            PreferencesRow(localizedString("Label"), component: switchView(
+                action: #selector(self.toggleBarLabel),
+                state: self.barLabelState
+            )),
+            PreferencesRow(localizedString("Color"), component: colorSelectView(
+                action: #selector(self.toggleBarColor),
+                items: SColor.allCases,
+                selected: self.barColorState.key
+            )),
+            PreferencesRow(localizedString("Box"), component: box ?? switchView(
+                action: #selector(self.toggleBarBox),
+                state: self.barBoxState
+            )),
+            PreferencesRow(localizedString("Frame"), component: frame ?? switchView(
+                action: #selector(self.toggleBarFrame),
+                state: self.barFrameState
+            ))
+        ]))
+
+        return view
+    }
+
     @objc private func toggleColor(_ sender: NSControl) {
         self.colorState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.colorState)
@@ -1683,6 +1825,49 @@ final class QuotaBatteryIconWidget: WidgetWrapper {
     @objc private func toggleXLSize(_ sender: NSControl) {
         self.xlSizeState = controlState(sender)
         Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_xlSize", value: self.xlSizeState)
+        self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
+    }
+
+    @objc private func toggleBarLabel(_ sender: NSControl) {
+        self.barLabelState = controlState(sender)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_label", value: self.barLabelState)
+        self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
+    }
+
+    @objc private func toggleBarColor(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        self.barColorState = SColor.fromString(key, defaultValue: self.barColorState)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_color", value: self.barColorState.key)
+        self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
+    }
+
+    @objc private func toggleBarBox(_ sender: NSControl) {
+        self.barBoxState = controlState(sender)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_box", value: self.barBoxState)
+
+        if self.barFrameState {
+            self.barFrameSettingsView?.state = .off
+            self.barFrameState = false
+            Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_frame", value: self.barFrameState)
+        }
+
+        self.display()
+        notifyCodexStatsWidgetSettingsDidChange()
+    }
+
+    @objc private func toggleBarFrame(_ sender: NSControl) {
+        self.barFrameState = controlState(sender)
+        Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_frame", value: self.barFrameState)
+
+        if self.barBoxState {
+            self.barBoxSettingsView?.state = .off
+            self.barBoxState = false
+            Store.shared.set(key: "\(self.title)_\(self.type.rawValue)_box", value: self.barBoxState)
+        }
+
         self.display()
         notifyCodexStatsWidgetSettingsDidChange()
     }
@@ -1734,7 +1919,7 @@ final class QuotaIconWidget: WidgetWrapper {
             break
         }
 
-        setWidth(18 + (Constants.Widget.margin.x*2))
+        setWidth(chartSize + (Constants.Widget.margin.x*2))
     }
 
     func setModule(_ module: MenuBarDisplayModuleRender) {
@@ -1767,12 +1952,15 @@ final class QuotaIconWidget: WidgetWrapper {
     }
 
     private func drawRing(value: Double?, color: NSColor) {
-        let center = NSPoint(x: Constants.Widget.margin.x + 9, y: Constants.Widget.height / 2)
-        let radius: CGFloat = 7
+        let size = chartSize
+        let lineWidth: CGFloat = 3
+        let center = NSPoint(x: Constants.Widget.margin.x + size/2, y: frame.height/2)
+        let radius = (size - lineWidth) / 2
         let background = NSBezierPath()
         background.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
-        background.lineWidth = 2
-        NSColor.tertiaryLabelColor.setStroke()
+        background.lineWidth = lineWidth
+        background.lineCapStyle = .round
+        NSColor.lightGray.withAlphaComponent(0.5).setStroke()
         background.stroke()
 
         guard let value else {
@@ -1787,39 +1975,52 @@ final class QuotaIconWidget: WidgetWrapper {
             endAngle: 90 - (360 * CGFloat(value)),
             clockwise: true
         )
-        progress.lineWidth = 2
+        progress.lineWidth = lineWidth
         progress.lineCapStyle = .round
         color.setStroke()
         progress.stroke()
     }
 
     private func drawPie(value: Double?, color: NSColor) {
-        let rect = CGRect(x: Constants.Widget.margin.x + 1, y: (Constants.Widget.height - 16) / 2, width: 16, height: 16)
-        NSColor.tertiaryLabelColor.withAlphaComponent(0.5).setFill()
-        NSBezierPath(ovalIn: rect).fill()
-
-        guard let value else {
-            NSColor.tertiaryLabelColor.setStroke()
-            NSBezierPath(ovalIn: rect).stroke()
+        guard let context = NSGraphicsContext.current?.cgContext else {
             return
         }
 
-        let center = NSPoint(x: rect.midX, y: rect.midY)
-        let wedge = NSBezierPath()
-        wedge.move(to: center)
-        wedge.appendArc(
-            withCenter: center,
-            radius: rect.width / 2,
-            startAngle: 90,
-            endAngle: 90 - (360 * CGFloat(value)),
-            clockwise: true
-        )
-        wedge.close()
-        color.setFill()
-        wedge.fill()
+        let size = chartSize
+        let arcWidth = size / 2
+        let radius = (size - arcWidth) / 2
+        let center = CGPoint(x: Constants.Widget.margin.x + size/2, y: frame.height/2)
+        let activeValue = CGFloat(value ?? 0)
+        let segments = [
+            (value: activeValue, color: color),
+            (value: max(0, 1 - activeValue), color: NSColor.lightGray.withAlphaComponent(0.5))
+        ]
 
-        NSColor.tertiaryLabelColor.setStroke()
-        NSBezierPath(ovalIn: rect).stroke()
+        context.saveGState()
+        context.setShouldAntialias(true)
+        context.setLineWidth(arcWidth)
+        context.setLineCap(.butt)
+
+        let fullCircle = 2 * CGFloat.pi
+        var previousAngle = CGFloat.pi / 2
+        for segment in segments.reversed() where segment.value > 0 {
+            let currentAngle = previousAngle + (segment.value * fullCircle)
+            context.setStrokeColor(segment.color.cgColor)
+            context.addArc(
+                center: center,
+                radius: radius,
+                startAngle: previousAngle,
+                endAngle: currentAngle,
+                clockwise: false
+            )
+            context.strokePath()
+            previousAngle = currentAngle
+        }
+        context.restoreGState()
+    }
+
+    private var chartSize: CGFloat {
+        frame.height + (2*Constants.Widget.margin.x)
     }
 
     @objc private func togglePercentMode(_ sender: NSMenuItem) {
@@ -2067,7 +2268,7 @@ private enum CodexStatsWidgetConfig {
                 "Default": true,
                 "Preview": ["Value": "72%, 1:24"]
             ]
-        case .batteryIcon, .ringIcon, .pieIcon:
+        case .batteryIcon, .verticalBatteryIcon, .ringIcon, .pieIcon:
             return [
                 "Default": false,
                 "Preview": ["Value": "0.72"]
@@ -2428,6 +2629,8 @@ final class CodexStatsMenuBar {
             return QuotaTwoLineTextWidget(title: title)
         case .batteryIcon:
             return QuotaBatteryIconWidget(title: title)
+        case .verticalBatteryIcon:
+            return QuotaBatteryIconWidget(type: .verticalBatteryIcon, title: title)
         case .ringIcon:
             return QuotaIconWidget(type: .ringIcon, title: title)
         case .pieIcon:
@@ -2504,6 +2707,8 @@ enum CodexStatsWidgetPreviewFactory {
             widget = QuotaTwoLineTextWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .batteryIcon:
             widget = QuotaBatteryIconWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .verticalBatteryIcon:
+            widget = QuotaBatteryIconWidget(type: .verticalBatteryIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .ringIcon:
             widget = QuotaIconWidget(type: .ringIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .pieIcon:
@@ -2542,6 +2747,8 @@ enum CodexStatsWidgetPreviewFactory {
             widget = QuotaTwoLineTextWidget(title: title, preview: preview)
         case .batteryIcon:
             widget = QuotaBatteryIconWidget(title: title, preview: preview)
+        case .verticalBatteryIcon:
+            widget = QuotaBatteryIconWidget(type: .verticalBatteryIcon, title: title, preview: preview)
         case .ringIcon:
             widget = QuotaIconWidget(type: .ringIcon, title: title, preview: preview)
         case .pieIcon:
@@ -2629,6 +2836,8 @@ enum CodexStatsWidgetPreviewFactory {
             widget = QuotaTwoLineTextWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .batteryIcon:
             widget = QuotaBatteryIconWidget(title: CodexStatsWidgetConfig.moduleName, preview: true)
+        case .verticalBatteryIcon:
+            widget = QuotaBatteryIconWidget(type: .verticalBatteryIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .ringIcon:
             widget = QuotaIconWidget(type: .ringIcon, title: CodexStatsWidgetConfig.moduleName, preview: true)
         case .pieIcon:
@@ -2661,7 +2870,7 @@ enum CodexStatsWidgetPreviewFactory {
         switch widget {
         case is MemoryWidget:
             width += 8 + Constants.Widget.spacing*2
-        case is QuotaBatteryIconWidget:
+        case let widget as QuotaBatteryIconWidget where widget.type == .batteryIcon:
             width -= 3
         default:
             break
@@ -3183,6 +3392,8 @@ private extension MenuBarDisplayWidgetType {
             return .twoLineText
         case .batteryIcon:
             return .batteryIcon
+        case .verticalBatteryIcon:
+            return .verticalBatteryIcon
         case .ringIcon:
             return .ringIcon
         case .pieIcon:

@@ -729,7 +729,7 @@ private extension MenuBarDisplayModuleConfiguration {
                 parts.append(resetText)
             case .twoLineText, .memory, .batteryDetails:
                 parts.append("\(percentText) \(resetText)")
-            case .batteryIcon, .ringIcon, .pieIcon:
+            case .batteryIcon, .verticalBatteryIcon, .ringIcon, .pieIcon:
                 break
             }
         }

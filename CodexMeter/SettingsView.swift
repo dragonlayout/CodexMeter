@@ -2,83 +2,52 @@ import Combine
 import SwiftUI
 
 enum SettingsDestination: Hashable, Identifiable {
-    case dashboard
     case module(MenuBarDisplayModuleID)
-    case application
+    case general
     case accounts
-    case usage
-    case privacy
-    case storage
 
     var id: String {
         switch self {
-        case .dashboard:
-            return "dashboard"
         case let .module(moduleID):
             return "module-\(moduleID.rawValue)"
-        case .application:
-            return "application"
+        case .general:
+            return "general"
         case .accounts:
             return "accounts"
-        case .usage:
-            return "usage"
-        case .privacy:
-            return "privacy"
-        case .storage:
-            return "storage"
         }
     }
 
     var title: String {
         switch self {
-        case .dashboard:
-            return "Dashboard"
         case let .module(moduleID):
             return moduleID.title
-        case .application:
-            return "Settings"
+        case .general:
+            return "General"
         case .accounts:
             return "Accounts"
-        case .usage:
-            return "Usage"
-        case .privacy:
-            return "Privacy"
-        case .storage:
-            return "Storage"
         }
     }
 
     var symbolName: String {
         switch self {
-        case .dashboard:
-            return "circle.grid.3x3.fill"
         case let .module(moduleID):
             return moduleID.settingsSymbolName
-        case .application:
+        case .general:
             return "gearshape"
         case .accounts:
             return "person.2"
-        case .usage:
-            return "chart.bar"
-        case .privacy:
-            return "lock.shield"
-        case .storage:
-            return "internaldrive"
         }
     }
 
-    static let bottomDestinations: [SettingsDestination] = [
-        .application,
-        .accounts,
-        .usage,
-        .privacy,
-        .storage
+    static let primaryDestinations: [SettingsDestination] = [
+        .general,
+        .accounts
     ]
 }
 
 @MainActor
 final class SettingsViewState: ObservableObject {
-    @Published var selectedDestination: SettingsDestination = .dashboard
+    @Published var selectedDestination: SettingsDestination = .general
 }
 
 struct SettingsSidebarPane: View {
@@ -94,114 +63,48 @@ struct SettingsSidebarPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    SettingsSidebarItem(
-                        destination: .dashboard,
-                        isSelected: viewState.selectedDestination == .dashboard
-                    ) {
-                        viewState.selectedDestination = .dashboard
-                    }
+            List(selection: sidebarSelection) {
+                ForEach(SettingsDestination.primaryDestinations) { destination in
+                    SwiftUI.Label(destination.title, systemImage: destination.symbolName)
+                        .tag(destination)
+                        .help(destination.helpText)
+                }
 
-                    Color.clear
-                        .frame(height: 10)
-
+                Section("Modules") {
                     ForEach(displayStore.configuration.modules) { module in
                         let destination = SettingsDestination.module(module.id)
-                        SettingsSidebarItem(
-                            destination: destination,
-                            isSelected: viewState.selectedDestination == destination
-                        ) {
-                            viewState.selectedDestination = destination
-                        }
-                    }
-                }
-                .padding(.horizontal, 8)
-            }
-
-            HStack(spacing: 0) {
-                ForEach(SettingsDestination.bottomDestinations) { destination in
-                    SettingsSidebarBottomButton(
-                        destination: destination,
-                        isSelected: viewState.selectedDestination == destination
-                    ) {
-                        viewState.selectedDestination = destination
+                        SwiftUI.Label(destination.title, systemImage: destination.symbolName)
+                            .tag(destination)
+                            .help(destination.helpText)
                     }
                 }
             }
-            .frame(height: 45)
+            .listStyle(.sidebar)
         }
         .toolbar(removing: .sidebarToggle)
         .navigationSplitViewColumnWidth(sidebarWidth)
     }
-}
 
-private struct SettingsSidebarItem: View {
-    let destination: SettingsDestination
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: destination.symbolName)
-                    .font(.system(size: 18, weight: .regular))
-                    .frame(width: 18, height: 18)
-
-                Text(destination.title)
-                    .font(.system(size: 13, weight: .regular))
-
-                Spacer(minLength: 0)
+    private var sidebarSelection: Binding<SettingsDestination?> {
+        Binding {
+            viewState.selectedDestination
+        } set: { destination in
+            if let destination {
+                viewState.selectedDestination = destination
             }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(isSelected ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(destination.helpText)
-    }
-}
-
-private struct SettingsSidebarBottomButton: View {
-    let destination: SettingsDestination
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: destination.symbolName)
-                .font(.system(size: 18, weight: .regular))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(destination.helpText)
     }
 }
 
 private extension SettingsDestination {
     var helpText: String {
         switch self {
-        case .dashboard:
-            return "Open dashboard"
         case let .module(moduleID):
             return "Open \(moduleID.title) settings"
-        case .application:
-            return "Open application settings"
+        case .general:
+            return "Open general settings"
         case .accounts:
             return "Open account settings"
-        case .usage:
-            return "Open usage settings"
-        case .privacy:
-            return "Open privacy settings"
-        case .storage:
-            return "Open storage settings"
         }
     }
 }
@@ -239,329 +142,27 @@ struct SettingsDetailPane: View {
     @ViewBuilder
     private var detailView: some View {
         switch currentDestination {
-        case .dashboard:
-            DashboardSettingsView(appCoordinator: appCoordinator)
         case let .module(moduleID):
             ModuleSettingsDetailView(moduleID: moduleID, appCoordinator: appCoordinator)
-        case .application:
-            ApplicationSettingsView(appCoordinator: appCoordinator)
+        case .general:
+            GeneralSettingsView(appCoordinator: appCoordinator)
         case .accounts:
             AccountsSettingsView(appCoordinator: appCoordinator)
-        case .usage:
-            UsageSettingsView(appCoordinator: appCoordinator)
-        case .privacy:
-            PrivacySettingsView(appCoordinator: appCoordinator)
-        case .storage:
-            StorageSettingsView(appCoordinator: appCoordinator)
         }
     }
 }
 
-private struct DashboardSettingsView: View {
-    @ObservedObject private var appCoordinator: AppCoordinator
-    @ObservedObject private var accountStore: CodexAccountStore
-    @ObservedObject private var quotaStore: CodexQuotaStore
-
-    init(appCoordinator: AppCoordinator) {
-        self.appCoordinator = appCoordinator
-        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
-        _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Accounts")
-                        .font(.title2.weight(.semibold))
-
-                    Spacer()
-
-                    if let latestRefreshDate {
-                        Text("Updated \(latestRefreshDate.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Button {
-                        appCoordinator.refreshQuotaState()
-                    } label: {
-                        SwiftUI.Label(
-                            appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
-                            systemImage: appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise"
-                        )
-                    }
-                    .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
-                }
-
-                if accountStore.accounts.isEmpty {
-                    DashboardEmptyCard()
-                } else {
-                    LazyVGrid(columns: dashboardColumns, alignment: .leading, spacing: 12) {
-                        ForEach(accountStore.accounts) { account in
-                            let quota = quotaSnapshot(for: account)
-                            DashboardAccountCard(
-                                account: account,
-                                email: CodexAccountDisplay.email(for: account),
-                                plan: CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType),
-                                quota: quota,
-                                subscription: CodexAccountDisplay.subscriptionInfo(for: account),
-                                isActive: account.id == accountStore.document.activeAccountId,
-                                tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id)
-                            )
-                        }
-                    }
-                }
-
-                if let error = appCoordinator.lastError {
-                    DashboardStatusMessage(text: error, systemImage: "xmark.octagon", color: .red)
-                } else if let message = appCoordinator.lastMessage {
-                    DashboardStatusMessage(text: message, systemImage: "checkmark.circle", color: .secondary)
-                }
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear {
-            Task { @MainActor in
-                await Task.yield()
-                appCoordinator.refreshLocalState()
-            }
-        }
-    }
-
-    private var dashboardColumns: [GridItem] {
-        [
-            GridItem(.adaptive(minimum: 300, maximum: 430), spacing: 12, alignment: .top)
-        ]
-    }
-
-    private var latestRefreshDate: Date? {
-        let dates = accountStore.accounts
-            .map { quotaSnapshot(for: $0).lastRefreshDate }
-            .compactMap(\.self)
-        return dates.max()
-    }
-
-    private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
-        if account.id == accountStore.document.activeAccountId {
-            return quotaStore.snapshot
-        }
-
-        return quotaStore.snapshot(for: account)
-    }
-}
-
-private struct DashboardAccountCard: View {
-    let account: CodexAccount
-    let email: String
-    let plan: CodexPlan
-    let quota: CodexQuotaSnapshot
-    let subscription: CodexSubscriptionInfo
-    let isActive: Bool
-    let tokenFailure: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-
-            VStack(spacing: 8) {
-                DashboardInfoRow(title: "5H", value: quota.fiveHourWindow, systemImage: "timer")
-                DashboardInfoRow(title: "Weekly", value: quota.weeklyWindow, systemImage: "calendar")
-                DashboardInfoRow(title: "Reset", value: quota.resetHint, systemImage: "arrow.counterclockwise.circle")
-            }
-
-            Divider()
-
-            VStack(spacing: 8) {
-                DashboardInfoRow(title: "Started", value: DashboardDateText.format(subscription.activeStart), systemImage: "play.circle")
-                DashboardInfoRow(title: "Ends", value: DashboardDateText.format(subscription.activeUntil), systemImage: "flag.checkered")
-                DashboardInfoRow(title: "Checked", value: DashboardDateText.format(subscription.lastChecked), systemImage: "checkmark.seal")
-            }
-
-            if let tokenFailure {
-                DashboardStatusMessage(text: tokenFailure, systemImage: "exclamationmark.triangle", color: .orange)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isActive ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.12), lineWidth: isActive ? 1.2 : 0.8)
-        )
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: account.kind == .chatgptOAuth ? "person.crop.circle" : "key")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                    .frame(width: 22, height: 22)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(email)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Text(account.displayName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-
-                Spacer(minLength: 8)
-            }
-
-            HStack(spacing: 6) {
-                DashboardPlanBadge(plan: plan)
-
-                if isActive {
-                    DashboardPill(text: "Active", color: Color.accentColor)
-                }
-
-                if let updated = quota.lastRefreshDate {
-                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-        }
-    }
-}
-
-private struct DashboardInfoRow: View {
-    let title: String
-    let value: String
-    let systemImage: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 58, alignment: .leading)
-
-            Text(value)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-private struct DashboardPlanBadge: View {
-    let plan: CodexPlan
-
-    var body: some View {
-        DashboardPill(text: plan.displayName, color: color)
-    }
-
-    private var color: Color {
-        switch plan {
-        case .free:
-            return Color(nsColor: .systemGray)
-        case .plus:
-            return Color(nsColor: .systemBlue)
-        case .pro:
-            return Color(nsColor: .systemPurple)
-        case .team:
-            return Color(nsColor: .systemTeal)
-        case .business:
-            return Color(nsColor: .systemIndigo)
-        case .enterprise:
-            return Color(nsColor: .systemRed)
-        case .edu:
-            return Color(nsColor: .systemGreen)
-        case .api:
-            return Color(nsColor: .systemCyan)
-        case .unknown:
-            return Color(nsColor: .tertiaryLabelColor)
-        }
-    }
-}
-
-private struct DashboardPill: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(color.opacity(0.13), in: Capsule())
-            .overlay(Capsule().stroke(color.opacity(0.25), lineWidth: 0.8))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-}
-
-private struct DashboardStatusMessage: View {
-    let text: String
-    let systemImage: String
-    let color: Color
-
-    var body: some View {
-        SwiftUI.Label(text, systemImage: systemImage)
-            .font(.caption)
-            .foregroundStyle(color)
-            .lineLimit(2)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private struct DashboardEmptyCard: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SwiftUI.Label("No saved accounts", systemImage: "person.crop.circle.badge.questionmark")
-                .font(.headline)
-            Text("Add or import a Codex account from Accounts.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private enum DashboardDateText {
-    static func format(_ date: Date?) -> String {
-        guard let date else {
-            return "Not available"
-        }
-
-        return date.formatted(date: .abbreviated, time: .shortened)
-    }
-}
-
-private struct ApplicationSettingsView: View {
+private struct GeneralSettingsView: View {
     @ObservedObject private var launchAtLoginController: LaunchAtLoginController
     @ObservedObject private var authWriter: CodexAuthWriter
-    @ObservedObject private var displayStore: MenuBarDisplayStore
+    @ObservedObject private var accountStore: CodexAccountStore
     private let appCoordinator: AppCoordinator
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         _launchAtLoginController = ObservedObject(wrappedValue: appCoordinator.launchAtLoginController)
         _authWriter = ObservedObject(wrappedValue: appCoordinator.authWriter)
-        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
+        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
     }
 
     var body: some View {
@@ -578,37 +179,28 @@ private struct ApplicationSettingsView: View {
                 if let error = launchAtLoginController.lastError {
                     SwiftUI.Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                    .foregroundStyle(.orange)
                 }
             }
 
-            Section("Codex Runtime") {
-                SettingsValueRow(title: "auth.json", value: authWriter.authFileExists ? "Found" : "Missing")
-                SettingsValueRow(title: "Running Codex apps", value: "\(authWriter.runningCodexAppCount)")
-
-                Button {
-                    appCoordinator.refreshQuotaState()
-                } label: {
-                    SwiftUI.Label(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
+            Section("Files") {
+                PathActionRow(title: "accounts.json", path: accountStore.accountsFileURL.path) {
+                    appCoordinator.revealAccountsFile()
                 }
-                .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
-            }
 
-            Section("Menu Bar") {
-                Toggle(
-                    "Show descriptive labels",
-                    isOn: Binding(
-                        get: { displayStore.configuration.showDescriptiveLabels },
-                        set: { displayStore.setShowDescriptiveLabels($0) }
-                    )
-                )
+                PathActionRow(title: "auth.json", path: authWriter.authFileURL.path) {
+                    appCoordinator.revealCodexAuthFile()
+                }
 
-                Picker("Separator", selection: separatorBinding) {
-                    ForEach(MenuBarDisplaySeparator.allCases) { separator in
-                        Text(separator.title).tag(separator)
+                if let backupURL = authWriter.lastBackupURL {
+                    PathActionRow(title: "Last backup", path: backupURL.path) {
+                        NSWorkspace.shared.activateFileViewerSelecting([backupURL])
                     }
                 }
-                .pickerStyle(.segmented)
+
+                Text("Tokens are stored locally in JSON files with owner-only permissions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -617,14 +209,6 @@ private struct ApplicationSettingsView: View {
                 await Task.yield()
                 appCoordinator.refreshLocalState()
             }
-        }
-    }
-
-    private var separatorBinding: Binding<MenuBarDisplaySeparator> {
-        Binding {
-            displayStore.configuration.separator
-        } set: { separator in
-            displayStore.setSeparator(separator)
         }
     }
 }
@@ -848,167 +432,460 @@ private struct MenuBarComponentSelector: NSViewRepresentable {
 private struct AccountsSettingsView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
+    @ObservedObject private var quotaStore: CodexQuotaStore
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
-    }
-
-    var body: some View {
-        Form {
-            Section("Actions") {
-                HStack {
-                    Button {
-                        appCoordinator.addAccountWithOAuth()
-                    } label: {
-                        SwiftUI.Label(appCoordinator.isLoggingIn ? "Signing in" : "Add Account", systemImage: "plus")
-                    }
-                    .disabled(appCoordinator.isLoggingIn)
-
-                    Button {
-                        appCoordinator.importCurrentCodexAuth()
-                    } label: {
-                        SwiftUI.Label("Import auth.json", systemImage: "square.and.arrow.down")
-                    }
-
-                    Button {
-                        appCoordinator.revealAccountsFile()
-                    } label: {
-                        SwiftUI.Label("Reveal accounts.json", systemImage: "doc")
-                    }
-
-                    Button {
-                        appCoordinator.refreshActiveToken()
-                    } label: {
-                        SwiftUI.Label(appCoordinator.isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
-                    }
-                    .disabled(accountStore.activeAccount?.kind != .chatgptOAuth || appCoordinator.isRefreshingToken)
-                }
-
-                if let error = appCoordinator.lastError {
-                    SwiftUI.Label(error, systemImage: "xmark.octagon")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                } else if let message = appCoordinator.lastMessage {
-                    SwiftUI.Label(message, systemImage: "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Saved Accounts") {
-                if accountStore.accounts.isEmpty {
-                    Text("No accounts saved.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(accountStore.accounts) { account in
-                            AccountSettingsRow(
-                                account: account,
-                                isActive: account.id == accountStore.document.activeAccountId,
-                                onUse: {
-                                    appCoordinator.switchToAccount(account)
-                                },
-                                onRemove: {
-                                    appCoordinator.removeAccount(account)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct UsageSettingsView: View {
-    @ObservedObject private var quotaStore: CodexQuotaStore
-    private let appCoordinator: AppCoordinator
-
-    init(appCoordinator: AppCoordinator) {
-        self.appCoordinator = appCoordinator
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
     }
 
     var body: some View {
-        Form {
-            Section("Quota") {
-                SettingsValueRow(title: "5H", value: quotaStore.snapshot.fiveHourWindow)
-                SettingsValueRow(title: "Weekly", value: quotaStore.snapshot.weeklyWindow)
-                SettingsValueRow(title: "Reset", value: quotaStore.snapshot.resetHint)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+
+                if accountStore.accounts.isEmpty {
+                    AccountEmptyStateView(
+                        isLoggingIn: appCoordinator.isLoggingIn,
+                        onAdd: { appCoordinator.addAccountWithOAuth() },
+                        onImport: { appCoordinator.importCurrentCodexAuth() }
+                    )
+                } else {
+                    LazyVGrid(columns: accountColumns, alignment: .leading, spacing: 12) {
+                        ForEach(accountStore.accounts) { account in
+                            let quota = quotaSnapshot(for: account)
+                            AccountOverviewCard(
+                                account: account,
+                                email: CodexAccountDisplay.email(for: account),
+                                plan: CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType),
+                                quota: quota,
+                                subscription: CodexAccountDisplay.subscriptionInfo(for: account),
+                                tokenState: CodexTokenState.evaluate(auth: account.auth),
+                                isActive: account.id == accountStore.document.activeAccountId,
+                                isSwitching: appCoordinator.isSwitching,
+                                isRefreshingToken: appCoordinator.isRefreshingToken,
+                                tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id),
+                                onUse: { appCoordinator.switchToAccount(account) },
+                                onRefreshToken: { appCoordinator.refreshActiveToken() },
+                                onRemove: { appCoordinator.removeAccount(account) }
+                            )
+                        }
+                    }
+                }
+
+                if let error = appCoordinator.lastError {
+                    SettingsStatusMessage(text: error, systemImage: "xmark.octagon", color: .red)
+                } else if let message = appCoordinator.lastMessage {
+                    SettingsStatusMessage(text: message, systemImage: "checkmark.circle", color: .secondary)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            Task { @MainActor in
+                await Task.yield()
+                appCoordinator.refreshLocalState()
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Accounts")
+                    .font(.title2.weight(.semibold))
+
+                Spacer()
+
+                if let latestRefreshDate {
+                    Text("Updated \(latestRefreshDate.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    appCoordinator.importCurrentCodexAuth()
+                } label: {
+                    SwiftUI.Label("Import auth.json", systemImage: "square.and.arrow.down")
+                }
 
                 Button {
                     appCoordinator.refreshQuotaState()
                 } label: {
-                    SwiftUI.Label(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh", systemImage: "arrow.clockwise")
+                    SwiftUI.Label(
+                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
+                        systemImage: appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise"
+                    )
                 }
                 .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
+
+                Spacer()
+
+                Button {
+                    appCoordinator.addAccountWithOAuth()
+                } label: {
+                    SwiftUI.Label(appCoordinator.isLoggingIn ? "Signing in" : "Add Account", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(appCoordinator.isLoggingIn)
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private var accountColumns: [GridItem] {
+        [
+            GridItem(.adaptive(minimum: 330, maximum: 460), spacing: 12, alignment: .top)
+        ]
+    }
+
+    private var latestRefreshDate: Date? {
+        let dates = accountStore.accounts
+            .map { quotaSnapshot(for: $0).lastRefreshDate }
+            .compactMap(\.self)
+        return dates.max()
+    }
+
+    private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
+        if account.id == accountStore.document.activeAccountId {
+            return quotaStore.snapshot
+        }
+
+        return quotaStore.snapshot(for: account)
     }
 }
 
-private struct PrivacySettingsView: View {
-    @ObservedObject private var accountStore: CodexAccountStore
-    private let appCoordinator: AppCoordinator
-
-    init(appCoordinator: AppCoordinator) {
-        self.appCoordinator = appCoordinator
-        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
-    }
+private struct AccountOverviewCard: View {
+    let account: CodexAccount
+    let email: String
+    let plan: CodexPlan
+    let quota: CodexQuotaSnapshot
+    let subscription: CodexSubscriptionInfo
+    let tokenState: CodexTokenState
+    let isActive: Bool
+    let isSwitching: Bool
+    let isRefreshingToken: Bool
+    let tokenFailure: String?
+    let onUse: () -> Void
+    let onRefreshToken: () -> Void
+    let onRemove: () -> Void
 
     var body: some View {
-        Form {
-            Section("Local Data") {
-                SettingsValueRow(title: "Account storage", value: accountStore.accountsFileURL.path)
-                SettingsValueRow(title: "Codex auth", value: appCoordinator.authWriter.authFileURL.path)
-                Text("Tokens are stored locally in JSON files with owner-only permissions.")
+        VStack(alignment: .leading, spacing: 13) {
+            header
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 14) {
+                AccountMetricColumn(title: "5H", value: quota.fiveHourWindow, systemImage: "timer")
+                Divider()
+                AccountMetricColumn(title: "Week", value: quota.weeklyWindow, systemImage: "calendar")
+                Divider()
+                AccountMetricColumn(title: "Reset", value: quota.resetHint, systemImage: "arrow.counterclockwise.circle")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 7) {
+                AccountDetailRow(title: "Token", value: tokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
+
+                if subscription.hasAnyValue {
+                    AccountDetailRow(title: "Subscription", value: subscriptionText, systemImage: "calendar.badge.checkmark")
+                }
+            }
+
+            if let tokenFailure {
+                SettingsStatusMessage(text: tokenFailure, systemImage: "exclamationmark.triangle", color: .orange)
+            }
+
+            Spacer(minLength: 0)
+
+            actionRow
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isActive ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.12), lineWidth: isActive ? 1.2 : 0.8)
+        )
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: isActive ? "checkmark.circle.fill" : accountIconName)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                .frame(width: 26, height: 26)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(email)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Text(account.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                HStack(spacing: 6) {
+                    SettingsPlanBadge(plan: plan)
+
+                    if isActive {
+                        SettingsPill(text: "Active", color: Color.accentColor)
+                    }
+
+                    SettingsPill(text: account.kind == .chatgptOAuth ? "OAuth" : "API Key", color: Color(nsColor: .systemGray))
+                }
             }
 
-            Section("Switching") {
-                Text("Switching writes the selected auth snapshot to ~/.codex/auth.json. Running Codex clients should be restarted after a switch.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            Spacer(minLength: 8)
         }
-        .formStyle(.grouped)
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                onUse()
+            } label: {
+                SwiftUI.Label(isActive ? "Active" : "Use", systemImage: isActive ? "checkmark.circle" : "arrow.right.circle")
+            }
+            .disabled(isActive || isSwitching)
+
+            if isActive && account.kind == .chatgptOAuth {
+                Button {
+                    onRefreshToken()
+                } label: {
+                    SwiftUI.Label(isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
+                }
+                .disabled(isRefreshingToken)
+            }
+
+            Spacer()
+
+            Button(role: .destructive) {
+                onRemove()
+            } label: {
+                Image(systemName: "trash")
+            }
+            .help("Remove")
+        }
+    }
+
+    private var accountIconName: String {
+        account.kind == .chatgptOAuth ? "person.crop.circle" : "key"
+    }
+
+    private var tokenStatusText: String {
+        if tokenFailure != nil {
+            return "Needs attention"
+        }
+
+        if account.kind != .chatgptOAuth {
+            return "Not refreshable"
+        }
+
+        if let reason = tokenState.refreshReason {
+            return reason.message
+        }
+
+        if let expirationDate = tokenState.accessTokenExpirationDate {
+            return "Expires \(SettingsDateText.compact(expirationDate))"
+        }
+
+        return "Ready"
+    }
+
+    private var tokenStatusIcon: String {
+        if tokenFailure != nil || tokenState.needsRefresh {
+            return "exclamationmark.triangle"
+        }
+
+        return "checkmark.seal"
+    }
+
+    private var tokenStatusColor: Color {
+        if tokenFailure != nil || tokenState.needsRefresh {
+            return Color(nsColor: .systemOrange)
+        }
+
+        return Color.secondary
+    }
+
+    private var subscriptionText: String {
+        if let activeUntil = subscription.activeUntil {
+            return "Ends \(SettingsDateText.compact(activeUntil))"
+        }
+
+        if let lastChecked = subscription.lastChecked {
+            return "Checked \(SettingsDateText.compact(lastChecked))"
+        }
+
+        if let activeStart = subscription.activeStart {
+            return "Started \(SettingsDateText.compact(activeStart))"
+        }
+
+        return "Not available"
     }
 }
 
-private struct StorageSettingsView: View {
-    @ObservedObject private var accountStore: CodexAccountStore
-    @ObservedObject private var authWriter: CodexAuthWriter
-    private let appCoordinator: AppCoordinator
-
-    init(appCoordinator: AppCoordinator) {
-        self.appCoordinator = appCoordinator
-        _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
-        _authWriter = ObservedObject(wrappedValue: appCoordinator.authWriter)
-    }
+private struct AccountMetricColumn: View {
+    let title: String
+    let value: String
+    let systemImage: String
 
     var body: some View {
-        Form {
-            Section("Files") {
-                PathActionRow(title: "accounts.json", path: accountStore.accountsFileURL.path) {
-                    appCoordinator.revealAccountsFile()
-                }
+        VStack(alignment: .leading, spacing: 5) {
+            SwiftUI.Label(title, systemImage: systemImage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
-                PathActionRow(title: "auth.json", path: authWriter.authFileURL.path) {
-                    appCoordinator.revealCodexAuthFile()
-                }
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
-                if let backupURL = authWriter.lastBackupURL {
-                    PathActionRow(title: "Last backup", path: backupURL.path) {
-                        NSWorkspace.shared.activateFileViewerSelecting([backupURL])
-                    }
+private struct AccountDetailRow: View {
+    let title: String
+    let value: String
+    let systemImage: String
+    var color: Color = .secondary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(color)
+                .frame(width: 16)
+
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 78, alignment: .leading)
+
+            Text(value)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct AccountEmptyStateView: View {
+    let isLoggingIn: Bool
+    let onAdd: () -> Void
+    let onImport: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SwiftUI.Label("No saved accounts", systemImage: "person.crop.circle.badge.questionmark")
+                .font(.headline)
+
+            HStack(spacing: 8) {
+                Button {
+                    onAdd()
+                } label: {
+                    SwiftUI.Label(isLoggingIn ? "Signing in" : "Add Account", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isLoggingIn)
+
+                Button {
+                    onImport()
+                } label: {
+                    SwiftUI.Label("Import auth.json", systemImage: "square.and.arrow.down")
                 }
             }
         }
-        .formStyle(.grouped)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.secondary.opacity(0.12), lineWidth: 0.8)
+        )
+    }
+}
+
+private struct SettingsPlanBadge: View {
+    let plan: CodexPlan
+
+    var body: some View {
+        SettingsPill(text: plan.displayName, color: color)
+    }
+
+    private var color: Color {
+        switch plan {
+        case .free:
+            return Color(nsColor: .systemGray)
+        case .plus:
+            return Color(nsColor: .systemBlue)
+        case .pro:
+            return Color(nsColor: .systemPurple)
+        case .team:
+            return Color(nsColor: .systemTeal)
+        case .business:
+            return Color(nsColor: .systemIndigo)
+        case .enterprise:
+            return Color(nsColor: .systemRed)
+        case .edu:
+            return Color(nsColor: .systemGreen)
+        case .api:
+            return Color(nsColor: .systemCyan)
+        case .unknown:
+            return Color(nsColor: .tertiaryLabelColor)
+        }
+    }
+}
+
+private struct SettingsPill: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.13), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.25), lineWidth: 0.8))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct SettingsStatusMessage: View {
+    let text: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        SwiftUI.Label(text, systemImage: systemImage)
+            .font(.caption)
+            .foregroundStyle(color)
+            .lineLimit(2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private enum SettingsDateText {
+    static func compact(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
     }
 }
 
@@ -1056,49 +933,6 @@ private struct PathActionRow: View {
             }
             .help("Reveal in Finder")
         }
-    }
-}
-
-private struct AccountSettingsRow: View {
-    let account: CodexAccount
-    let isActive: Bool
-    let onUse: () -> Void
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: isActive ? "checkmark.circle.fill" : "person.crop.circle")
-                .foregroundStyle(isActive ? .green : .secondary)
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.displayName)
-                    .font(.subheadline.weight(.medium))
-                Text(account.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Button {
-                onUse()
-            } label: {
-                SwiftUI.Label("Use", systemImage: "arrow.right.circle")
-            }
-            .disabled(isActive)
-
-            Button(role: .destructive) {
-                onRemove()
-            } label: {
-                Image(systemName: "trash")
-            }
-            .help("Remove")
-        }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 

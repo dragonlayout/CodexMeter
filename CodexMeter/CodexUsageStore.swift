@@ -220,8 +220,12 @@ final class CodexQuotaStore: ObservableObject {
         accountSnapshots[activeAccount.id] = next
     }
 
-    func applyAccountQuota(_ quota: CodexRemoteQuotaSnapshot?, account: CodexAccount) {
-        accountSnapshots[account.id] = Self.makeSnapshot(quota: quota, resetCredits: nil)
+    func applyAccountQuota(
+        _ quota: CodexRemoteQuotaSnapshot?,
+        resetCredits: CodexRemoteResetCreditsSnapshot? = nil,
+        account: CodexAccount
+    ) {
+        accountSnapshots[account.id] = Self.makeSnapshot(quota: quota, resetCredits: resetCredits)
     }
 
     func applyError(_ message: String, activeAccount: CodexAccount?) {

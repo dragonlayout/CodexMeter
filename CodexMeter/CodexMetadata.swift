@@ -292,6 +292,14 @@ enum OpenAIAuthClaims {
         )
     }
 
+    nonisolated static func authDate(_ key: String, from claims: [String: Any]?) -> Date? {
+        guard let text = authString(key, from: claims) else {
+            return nil
+        }
+
+        return CodexUsageFormat.parseDate(text)
+    }
+
     nonisolated static func profileString(_ key: String, from claims: [String: Any]?) -> String? {
         guard let profile = claims?[profileNamespace] as? [String: Any] else {
             return nil

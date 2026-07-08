@@ -357,9 +357,13 @@ final class AppCoordinator: ObservableObject {
             }
 
             do {
-                let result = try await fetchQuota(for: account, includeResetCredits: false)
+                let result = try await fetchQuota(for: account, includeResetCredits: true)
                 tokenRefreshFailures[result.account.id] = nil
-                quotaStore.applyAccountQuota(result.quota, account: result.account)
+                quotaStore.applyAccountQuota(
+                    result.quota,
+                    resetCredits: result.resetCredits,
+                    account: result.account
+                )
             } catch {
                 let message = error.localizedDescription
                 tokenRefreshFailures[account.id] = message

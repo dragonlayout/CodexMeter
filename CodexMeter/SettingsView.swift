@@ -261,61 +261,293 @@ private struct DashboardSettingsView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
-    @ObservedObject private var displayStore: MenuBarDisplayStore
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
-        _displayStore = ObservedObject(wrappedValue: appCoordinator.menuBarDisplayStore)
     }
 
     var body: some View {
-        Form {
-            Section("Account") {
-                if let account = accountStore.activeAccount {
-                    SettingsValueRow(title: "Email", value: CodexAccountDisplay.email(for: account))
-                    SettingsValueRow(
-                        title: "Plan",
-                        value: CodexAccountDisplay.plan(for: account, quotaPlan: quotaStore.snapshot.planType).displayName
-                    )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    Text("Accounts")
+                        .font(.title2.weight(.semibold))
+
+                    Spacer()
+
+                    if let latestRefreshDate {
+                        Text("Updated \(latestRefreshDate.formatted(date: .omitted, time: .shortened))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Button {
+                        appCoordinator.refreshQuotaState()
+                    } label: {
+                        SwiftUI.Label(
+                            appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
+                            systemImage: appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise"
+                        )
+                    }
+                    .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
+                }
+
+                if accountStore.accounts.isEmpty {
+                    DashboardEmptyCard()
                 } else {
-                    SettingsValueRow(title: "Status", value: "No active Codex account")
+                    LazyVGrid(columns: dashboardColumns, alignment: .leading, spacing: 12) {
+                        ForEach(accountStore.accounts) { account in
+                            let quota = quotaSnapshot(for: account)
+                            DashboardAccountCard(
+                                account: account,
+                                email: CodexAccountDisplay.email(for: account),
+                                plan: CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType),
+                                quota: quota,
+                                subscription: CodexAccountDisplay.subscriptionInfo(for: account),
+                                isActive: account.id == accountStore.document.activeAccountId,
+                                tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id)
+                            )
+                        }
+                    }
+                }
+
+                if let error = appCoordinator.lastError {
+                    DashboardStatusMessage(text: error, systemImage: "xmark.octagon", color: .red)
+                } else if let message = appCoordinator.lastMessage {
+                    DashboardStatusMessage(text: message, systemImage: "checkmark.circle", color: .secondary)
                 }
             }
-
-            Section("Quota") {
-                SettingsValueRow(title: "5H", value: quotaStore.snapshot.fiveHourWindow)
-                SettingsValueRow(title: "Weekly", value: quotaStore.snapshot.weeklyWindow)
-                SettingsValueRow(title: "Reset", value: quotaStore.snapshot.resetHint)
-
-                Button {
-                    appCoordinator.refreshQuotaState()
-                } label: {
-                    SwiftUI.Label(
-                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-                .disabled(appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas)
-            }
-
-            Section("Modules") {
-                ForEach(displayStore.configuration.modules) { module in
-                    SettingsValueRow(
-                        title: module.id.title,
-                        value: module.isEnabled ? "\(module.widgets.count) widgets" : "Disabled"
-                    )
-                }
-            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .formStyle(.grouped)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             Task { @MainActor in
                 await Task.yield()
                 appCoordinator.refreshLocalState()
             }
         }
+    }
+
+    private var dashboardColumns: [GridItem] {
+        [
+            GridItem(.adaptive(minimum: 300, maximum: 430), spacing: 12, alignment: .top)
+        ]
+    }
+
+    private var latestRefreshDate: Date? {
+        let dates = accountStore.accounts
+            .map { quotaSnapshot(for: $0).lastRefreshDate }
+            .compactMap(\.self)
+        return dates.max()
+    }
+
+    private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
+        if account.id == accountStore.document.activeAccountId {
+            return quotaStore.snapshot
+        }
+
+        return quotaStore.snapshot(for: account)
+    }
+}
+
+private struct DashboardAccountCard: View {
+    let account: CodexAccount
+    let email: String
+    let plan: CodexPlan
+    let quota: CodexQuotaSnapshot
+    let subscription: CodexSubscriptionInfo
+    let isActive: Bool
+    let tokenFailure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+
+            VStack(spacing: 8) {
+                DashboardInfoRow(title: "5H", value: quota.fiveHourWindow, systemImage: "timer")
+                DashboardInfoRow(title: "Weekly", value: quota.weeklyWindow, systemImage: "calendar")
+                DashboardInfoRow(title: "Reset", value: quota.resetHint, systemImage: "arrow.counterclockwise.circle")
+            }
+
+            Divider()
+
+            VStack(spacing: 8) {
+                DashboardInfoRow(title: "Started", value: DashboardDateText.format(subscription.activeStart), systemImage: "play.circle")
+                DashboardInfoRow(title: "Ends", value: DashboardDateText.format(subscription.activeUntil), systemImage: "flag.checkered")
+                DashboardInfoRow(title: "Checked", value: DashboardDateText.format(subscription.lastChecked), systemImage: "checkmark.seal")
+            }
+
+            if let tokenFailure {
+                DashboardStatusMessage(text: tokenFailure, systemImage: "exclamationmark.triangle", color: .orange)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(isActive ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.12), lineWidth: isActive ? 1.2 : 0.8)
+        )
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: account.kind == .chatgptOAuth ? "person.crop.circle" : "key")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                    .frame(width: 22, height: 22)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(email)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(account.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            HStack(spacing: 6) {
+                DashboardPlanBadge(plan: plan)
+
+                if isActive {
+                    DashboardPill(text: "Active", color: Color.accentColor)
+                }
+
+                if let updated = quota.lastRefreshDate {
+                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+private struct DashboardInfoRow: View {
+    let title: String
+    let value: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 58, alignment: .leading)
+
+            Text(value)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct DashboardPlanBadge: View {
+    let plan: CodexPlan
+
+    var body: some View {
+        DashboardPill(text: plan.displayName, color: color)
+    }
+
+    private var color: Color {
+        switch plan {
+        case .free:
+            return Color(nsColor: .systemGray)
+        case .plus:
+            return Color(nsColor: .systemBlue)
+        case .pro:
+            return Color(nsColor: .systemPurple)
+        case .team:
+            return Color(nsColor: .systemTeal)
+        case .business:
+            return Color(nsColor: .systemIndigo)
+        case .enterprise:
+            return Color(nsColor: .systemRed)
+        case .edu:
+            return Color(nsColor: .systemGreen)
+        case .api:
+            return Color(nsColor: .systemCyan)
+        case .unknown:
+            return Color(nsColor: .tertiaryLabelColor)
+        }
+    }
+}
+
+private struct DashboardPill: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.13), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.25), lineWidth: 0.8))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct DashboardStatusMessage: View {
+    let text: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        SwiftUI.Label(text, systemImage: systemImage)
+            .font(.caption)
+            .foregroundStyle(color)
+            .lineLimit(2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private struct DashboardEmptyCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SwiftUI.Label("No saved accounts", systemImage: "person.crop.circle.badge.questionmark")
+                .font(.headline)
+            Text("Add or import a Codex account from Accounts.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private enum DashboardDateText {
+    static func format(_ date: Date?) -> String {
+        guard let date else {
+            return "Not available"
+        }
+
+        return date.formatted(date: .abbreviated, time: .shortened)
     }
 }
 

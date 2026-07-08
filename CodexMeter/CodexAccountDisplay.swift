@@ -86,6 +86,15 @@ enum CodexAccountDisplay {
         ))
     }
 
+    static func subscriptionInfo(for account: CodexAccount) -> CodexSubscriptionInfo {
+        let claims = identityClaims(account.auth)
+        return CodexSubscriptionInfo(
+            activeStart: claims?.subscriptionActiveStart,
+            activeUntil: claims?.subscriptionActiveUntil,
+            lastChecked: claims?.subscriptionLastChecked
+        )
+    }
+
     private static func identityClaims(_ auth: JSONValue) -> CodexIdentityClaims? {
         let tokens = auth.value(at: ["tokens"])
         let idClaims = tokens?.value(at: ["id_token"])?.stringValue.flatMap(CodexIdentityClaims.decode)
@@ -96,8 +105,21 @@ enum CodexAccountDisplay {
             username: firstNonEmpty(idClaims?.username, accessClaims?.username),
             subject: firstNonEmpty(idClaims?.subject, accessClaims?.subject),
             planType: firstNonEmpty(idClaims?.planType, accessClaims?.planType),
-            accountId: firstNonEmpty(idClaims?.accountId, accessClaims?.accountId)
+            accountId: firstNonEmpty(idClaims?.accountId, accessClaims?.accountId),
+            subscriptionActiveStart: idClaims?.subscriptionActiveStart ?? accessClaims?.subscriptionActiveStart,
+            subscriptionActiveUntil: idClaims?.subscriptionActiveUntil ?? accessClaims?.subscriptionActiveUntil,
+            subscriptionLastChecked: idClaims?.subscriptionLastChecked ?? accessClaims?.subscriptionLastChecked
         )
+    }
+}
+
+struct CodexSubscriptionInfo: Equatable {
+    var activeStart: Date?
+    var activeUntil: Date?
+    var lastChecked: Date?
+
+    var hasAnyValue: Bool {
+        activeStart != nil || activeUntil != nil || lastChecked != nil
     }
 }
 
@@ -107,6 +129,9 @@ struct CodexIdentityClaims: Equatable {
     var subject: String?
     var planType: String?
     var accountId: String?
+    var subscriptionActiveStart: Date?
+    var subscriptionActiveUntil: Date?
+    var subscriptionLastChecked: Date?
 
     nonisolated static func decode(_ token: String) -> CodexIdentityClaims? {
         guard let object = JWTClaims.decode(token) else {
@@ -132,7 +157,10 @@ struct CodexIdentityClaims: Equatable {
                 OpenAIAuthClaims.accountID(from: object),
                 auth?["chatgpt_account_id"] as? String,
                 auth?["account_id"] as? String
-            )
+            ),
+            subscriptionActiveStart: OpenAIAuthClaims.authDate("chatgpt_subscription_active_start", from: object),
+            subscriptionActiveUntil: OpenAIAuthClaims.authDate("chatgpt_subscription_active_until", from: object),
+            subscriptionLastChecked: OpenAIAuthClaims.authDate("chatgpt_subscription_last_checked", from: object)
         )
     }
 }

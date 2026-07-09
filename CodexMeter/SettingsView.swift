@@ -464,10 +464,9 @@ private struct AccountsSettingsView: View {
                                 tokenState: CodexTokenState.evaluate(auth: account.auth),
                                 isActive: account.id == accountStore.document.activeAccountId,
                                 isSwitching: appCoordinator.isSwitching,
-                                isRefreshingToken: appCoordinator.isRefreshingToken,
                                 tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id),
+                                needsSignIn: appCoordinator.accountNeedsSignIn(for: account.id),
                                 onUse: { appCoordinator.switchToAccount(account) },
-                                onRefreshToken: { appCoordinator.refreshActiveToken() },
                                 onRemove: { appCoordinator.removeAccount(account) }
                             )
                         }
@@ -518,7 +517,7 @@ private struct AccountsSettingsView: View {
                     appCoordinator.refreshQuotaState()
                 } label: {
                     SwiftUI.Label(
-                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh",
+                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh Quotas",
                         systemImage: appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise"
                     )
                 }
@@ -568,10 +567,9 @@ private struct AccountOverviewCard: View {
     let tokenState: CodexTokenState
     let isActive: Bool
     let isSwitching: Bool
-    let isRefreshingToken: Bool
     let tokenFailure: String?
+    let needsSignIn: Bool
     let onUse: () -> Void
-    let onRefreshToken: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -598,7 +596,11 @@ private struct AccountOverviewCard: View {
             }
 
             if let tokenFailure {
-                SettingsStatusMessage(text: tokenFailure, systemImage: "exclamationmark.triangle", color: .orange)
+                SettingsStatusMessage(
+                    text: tokenFailure,
+                    systemImage: "exclamationmark.triangle",
+                    color: needsSignIn ? .red : .orange
+                )
             }
 
             Spacer(minLength: 0)
@@ -657,15 +659,6 @@ private struct AccountOverviewCard: View {
             }
             .disabled(isActive || isSwitching)
 
-            if isActive && account.kind == .chatgptOAuth {
-                Button {
-                    onRefreshToken()
-                } label: {
-                    SwiftUI.Label(isRefreshingToken ? "Refreshing" : "Refresh Token", systemImage: "key.viewfinder")
-                }
-                .disabled(isRefreshingToken)
-            }
-
             Spacer()
 
             Button(role: .destructive) {
@@ -682,8 +675,12 @@ private struct AccountOverviewCard: View {
     }
 
     private var tokenStatusText: String {
+        if needsSignIn {
+            return "Sign in required"
+        }
+
         if tokenFailure != nil {
-            return "Needs attention"
+            return "Refresh failed"
         }
 
         if account.kind != .chatgptOAuth {
@@ -702,7 +699,7 @@ private struct AccountOverviewCard: View {
     }
 
     private var tokenStatusIcon: String {
-        if tokenFailure != nil || tokenState.needsRefresh {
+        if needsSignIn || tokenFailure != nil || tokenState.needsRefresh {
             return "exclamationmark.triangle"
         }
 
@@ -710,6 +707,10 @@ private struct AccountOverviewCard: View {
     }
 
     private var tokenStatusColor: Color {
+        if needsSignIn {
+            return Color(nsColor: .systemRed)
+        }
+
         if tokenFailure != nil || tokenState.needsRefresh {
             return Color(nsColor: .systemOrange)
         }

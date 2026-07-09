@@ -11,12 +11,12 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var launchAtLoginController: LaunchAtLoginController
     @Published var isLoggingIn = false
     @Published var isSwitching = false
-    @Published var isRefreshingToken = false
     @Published var isRefreshingQuota = false
     @Published var isRefreshingAccountQuotas = false
     @Published var lastMessage: String?
     @Published var lastError: String?
     @Published private(set) var tokenRefreshFailures: [String: String] = [:]
+    @Published private(set) var accountsRequiringSignIn: Set<String> = []
 
     let authWriter: CodexAuthWriter
     private static let quotaRefreshIntervalNanoseconds: UInt64 = 60 * 1_000_000_000
@@ -74,71 +74,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     func refreshQuotaState() {
-        guard !isRefreshingQuota && !isRefreshingAccountQuotas else {
-            return
-        }
-
-        isRefreshingQuota = true
-        isRefreshingAccountQuotas = true
-        lastError = nil
-        lastMessage = nil
-
-        Task {
-            defer {
-                isRefreshingQuota = false
-                isRefreshingAccountQuotas = false
-            }
-
-            prepareForQuotaRefresh()
-            let currentError = await refreshCurrentQuotaAfterPreparation()
-            let accountErrors = await refreshAccountListQuotasAfterPreparation(skipActiveAccount: true)
-            applyRefreshResult(currentError: currentError, accountErrors: accountErrors)
-        }
+        refreshAccountQuotaState(scope: .allAccounts)
     }
 
     func refreshCurrentQuotaState() {
-        guard !isRefreshingQuota && !isRefreshingAccountQuotas else {
-            return
-        }
-
-        isRefreshingQuota = true
-        lastError = nil
-        lastMessage = nil
-
-        Task {
-            defer {
-                isRefreshingQuota = false
-            }
-
-            prepareForQuotaRefresh()
-            let currentError = await refreshCurrentQuotaAfterPreparation()
-
-            if let currentError {
-                lastError = currentError.localizedDescription
-            } else {
-                lastError = nil
-            }
-        }
+        refreshAccountQuotaState(scope: .activeAccount)
     }
 
     func refreshAllAccountQuotaState() {
-        guard !isRefreshingQuota && !isRefreshingAccountQuotas else {
-            return
-        }
-
-        isRefreshingAccountQuotas = true
-        lastError = nil
-        lastMessage = nil
-
-        Task {
-            defer {
-                isRefreshingAccountQuotas = false
-            }
-
-            prepareForQuotaRefresh()
-            let accountErrors = await refreshAccountListQuotasAfterPreparation(skipActiveAccount: false)
-            applyRefreshResult(currentError: nil, accountErrors: accountErrors)
-        }
+        refreshAccountQuotaState(scope: .allAccounts)
     }
 
     private func startQuotaRefreshLoop() {
@@ -189,6 +133,7 @@ final class AppCoordinator: ObservableObject {
                 let account = try accountStore.addAccount(auth: auth, preferredLabel: nil)
                 try authWriter.write(auth: auth)
                 try accountStore.markActive(account.id)
+                clearTokenRefreshFailure(for: account.id)
                 quotaStore.refreshPlaceholder(activeAccount: accountStore.activeAccount)
                 lastMessage = "Signed in as \(account.displayName). Restart Codex to use this account."
             } catch {
@@ -206,6 +151,7 @@ final class AppCoordinator: ObservableObject {
             let auth = try authWriter.readCurrentAuth()
             let account = try accountStore.addAccount(auth: auth, preferredLabel: "Imported")
             try accountStore.markActive(account.id)
+            clearTokenRefreshFailure(for: account.id)
             lastMessage = "Imported \(account.displayName)."
             lastError = nil
         } catch {
@@ -228,13 +174,20 @@ final class AppCoordinator: ObservableObject {
         Task {
             do {
                 let latestAccount = accountStore.accounts.first { $0.id == account.id } ?? account
-                let preparedAccount = try await refreshAccountToken(latestAccount, mode: .ifNeeded).account
-                tokenRefreshFailures[preparedAccount.id] = nil
+                let preparedAccount: CodexAccount
+
+                do {
+                    preparedAccount = try await refreshAccountToken(latestAccount, mode: .ifNeeded).account
+                } catch {
+                    markTokenRefreshFailure(for: account.id, error: error)
+                    throw error
+                }
+
+                clearTokenRefreshFailure(for: preparedAccount.id)
                 try authWriter.write(auth: preparedAccount.auth)
                 try accountStore.markActive(preparedAccount.id)
                 lastMessage = "Switched to \(preparedAccount.displayName). Restart Codex to make it take effect."
             } catch {
-                tokenRefreshFailures[account.id] = error.localizedDescription
                 lastError = error.localizedDescription
                 lastMessage = nil
             }
@@ -244,46 +197,10 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    func refreshActiveToken() {
-        guard !isRefreshingToken else {
-            return
-        }
-
-        guard let account = accountStore.activeAccount else {
-            lastError = "No active account."
-            lastMessage = nil
-            return
-        }
-
-        guard account.kind == .chatgptOAuth else {
-            lastError = "Only ChatGPT OAuth accounts can refresh tokens."
-            lastMessage = nil
-            return
-        }
-
-        isRefreshingToken = true
-        lastError = nil
-        lastMessage = "Refreshing token..."
-
-        Task {
-            do {
-                let result = try await refreshAccountToken(account, mode: .force)
-                lastMessage = "Refreshed \(result.account.displayName). Restart Codex if it is running."
-                lastError = nil
-            } catch {
-                lastError = error.localizedDescription
-                lastMessage = nil
-            }
-
-            isRefreshingToken = false
-            refreshLocalState()
-        }
-    }
-
     func removeAccount(_ account: CodexAccount) {
         do {
             try accountStore.removeAccount(id: account.id)
-            tokenRefreshFailures[account.id] = nil
+            clearTokenRefreshFailure(for: account.id)
             quotaStore.removeAccountSnapshot(id: account.id)
             lastMessage = "Removed \(account.displayName)."
             lastError = nil
@@ -307,6 +224,47 @@ final class AppCoordinator: ObservableObject {
         tokenRefreshFailures[accountID]
     }
 
+    func accountNeedsSignIn(for accountID: String) -> Bool {
+        accountsRequiringSignIn.contains(accountID)
+    }
+
+    private func refreshAccountQuotaState(
+        scope: AccountQuotaRefreshScope,
+        tokenMode: TokenRefreshMode = .ifNeeded
+    ) {
+        guard !isRefreshingQuota && !isRefreshingAccountQuotas else {
+            return
+        }
+
+        let refreshesActiveAccount = scope.refreshesActiveAccount
+        let refreshesAccountList = scope.refreshesAccountList
+
+        if refreshesActiveAccount {
+            isRefreshingQuota = true
+        }
+        if refreshesAccountList {
+            isRefreshingAccountQuotas = true
+        }
+
+        lastError = nil
+        lastMessage = nil
+
+        Task {
+            defer {
+                if refreshesActiveAccount {
+                    isRefreshingQuota = false
+                }
+                if refreshesAccountList {
+                    isRefreshingAccountQuotas = false
+                }
+            }
+
+            prepareForQuotaRefresh()
+            let result = await refreshAccountQuotasAfterPreparation(scope: scope, tokenMode: tokenMode)
+            applyRefreshResult(currentError: result.currentError, accountErrors: result.accountErrors)
+        }
+    }
+
     private func prepareForQuotaRefresh() {
         accountStore.reload()
         syncCurrentCodexAuth()
@@ -315,7 +273,28 @@ final class AppCoordinator: ObservableObject {
         authWriter.refreshRuntimeState()
     }
 
-    private func refreshCurrentQuotaAfterPreparation() async -> Error? {
+    private func refreshAccountQuotasAfterPreparation(
+        scope: AccountQuotaRefreshScope,
+        tokenMode: TokenRefreshMode
+    ) async -> AccountQuotaRefreshResult {
+        var currentError: Error?
+        var accountErrors: [String] = []
+
+        if scope.refreshesActiveAccount {
+            currentError = await refreshCurrentQuotaAfterPreparation(tokenMode: tokenMode)
+        }
+
+        if scope.refreshesAccountList {
+            accountErrors = await refreshAccountListQuotasAfterPreparation(
+                skipActiveAccount: scope.refreshesActiveAccount,
+                tokenMode: tokenMode
+            )
+        }
+
+        return AccountQuotaRefreshResult(currentError: currentError, accountErrors: accountErrors)
+    }
+
+    private func refreshCurrentQuotaAfterPreparation(tokenMode: TokenRefreshMode) async -> Error? {
         guard let account = accountStore.activeAccount else {
             quotaStore.apply(quota: nil, resetCredits: nil, activeAccount: nil)
             return nil
@@ -327,8 +306,8 @@ final class AppCoordinator: ObservableObject {
         }
 
         do {
-            let result = try await fetchQuota(for: account, includeResetCredits: true)
-            tokenRefreshFailures[result.account.id] = nil
+            let result = try await fetchQuota(for: account, includeResetCredits: true, tokenMode: tokenMode)
+            clearTokenRefreshFailure(for: result.account.id)
             quotaStore.apply(
                 quota: result.quota,
                 resetCredits: result.resetCredits,
@@ -336,13 +315,15 @@ final class AppCoordinator: ObservableObject {
             )
             return nil
         } catch {
-            tokenRefreshFailures[account.id] = error.localizedDescription
-            quotaStore.applyError(error.localizedDescription, activeAccount: account)
+            quotaStore.applyError(quotaRefreshErrorMessage(for: account.id, error: error), activeAccount: account)
             return error
         }
     }
 
-    private func refreshAccountListQuotasAfterPreparation(skipActiveAccount: Bool) async -> [String] {
+    private func refreshAccountListQuotasAfterPreparation(
+        skipActiveAccount: Bool,
+        tokenMode: TokenRefreshMode
+    ) async -> [String] {
         var failures: [String] = []
         let activeAccountID = skipActiveAccount ? accountStore.document.activeAccountId : nil
 
@@ -357,16 +338,15 @@ final class AppCoordinator: ObservableObject {
             }
 
             do {
-                let result = try await fetchQuota(for: account, includeResetCredits: true)
-                tokenRefreshFailures[result.account.id] = nil
+                let result = try await fetchQuota(for: account, includeResetCredits: true, tokenMode: tokenMode)
+                clearTokenRefreshFailure(for: result.account.id)
                 quotaStore.applyAccountQuota(
                     result.quota,
                     resetCredits: result.resetCredits,
                     account: result.account
                 )
             } catch {
-                let message = error.localizedDescription
-                tokenRefreshFailures[account.id] = message
+                let message = quotaRefreshErrorMessage(for: account.id, error: error)
                 quotaStore.applyAccountError(message, account: account)
                 failures.append("\(account.displayName): \(message)")
             }
@@ -394,17 +374,33 @@ final class AppCoordinator: ObservableObject {
 
     private func fetchQuota(
         for account: CodexAccount,
-        includeResetCredits: Bool
+        includeResetCredits: Bool,
+        tokenMode: TokenRefreshMode
     ) async throws -> QuotaFetchResult {
-        let preparedAccount = try await refreshAccountToken(account, mode: .ifNeeded).account
+        let preparedAccount: CodexAccount
+
+        do {
+            preparedAccount = try await refreshAccountToken(account, mode: tokenMode).account
+        } catch {
+            markTokenRefreshFailure(for: account.id, error: error)
+            throw error
+        }
 
         do {
             return try await fetchQuotaWithCurrentAccessToken(
                 for: preparedAccount,
                 includeResetCredits: includeResetCredits
             )
-        } catch let error as CodexQuotaServiceError where error.isUnauthorized {
-            let refreshedAccount = try await refreshAccountToken(preparedAccount, mode: .force).account
+        } catch let error as CodexQuotaServiceError where error.isUnauthorized && tokenMode != .force {
+            let refreshedAccount: CodexAccount
+
+            do {
+                refreshedAccount = try await refreshAccountToken(preparedAccount, mode: .force).account
+            } catch {
+                markTokenRefreshFailure(for: preparedAccount.id, error: error)
+                throw error
+            }
+
             return try await fetchQuotaWithCurrentAccessToken(
                 for: refreshedAccount,
                 includeResetCredits: includeResetCredits
@@ -438,7 +434,6 @@ final class AppCoordinator: ObservableObject {
             let auth = try authWriter.readCurrentAuth()
             let account = try accountStore.addAccount(auth: auth, preferredLabel: nil)
             try accountStore.markActive(account.id)
-            tokenRefreshFailures[account.id] = nil
             return account
         } catch CodexMeterError.missingCodexAuth {
             return nil
@@ -465,7 +460,7 @@ final class AppCoordinator: ObservableObject {
 
         let refreshedAuth = try await loginService.refresh(auth: account.auth)
         let updatedAccount = try accountStore.updateAuth(accountID: account.id, auth: refreshedAuth)
-        tokenRefreshFailures[updatedAccount.id] = nil
+        clearTokenRefreshFailure(for: updatedAccount.id)
 
         if accountStore.document.activeAccountId == updatedAccount.id {
             try authWriter.write(auth: refreshedAuth)
@@ -477,11 +472,94 @@ final class AppCoordinator: ObservableObject {
             reason: tokenState.refreshReason
         )
     }
+
+    private func clearTokenRefreshFailure(for accountID: String) {
+        var failures = tokenRefreshFailures
+        failures[accountID] = nil
+        tokenRefreshFailures = failures
+
+        var signInRequired = accountsRequiringSignIn
+        signInRequired.remove(accountID)
+        accountsRequiringSignIn = signInRequired
+    }
+
+    private func markTokenRefreshFailure(for accountID: String, error: Error) {
+        let requiresSignIn = tokenRefreshFailureRequiresSignIn(error)
+        let message = requiresSignIn
+            ? "Sign in required. \(error.localizedDescription)"
+            : "Could not refresh session: \(error.localizedDescription)"
+
+        var failures = tokenRefreshFailures
+        failures[accountID] = message
+        tokenRefreshFailures = failures
+
+        var signInRequired = accountsRequiringSignIn
+        if requiresSignIn {
+            signInRequired.insert(accountID)
+        } else {
+            signInRequired.remove(accountID)
+        }
+        accountsRequiringSignIn = signInRequired
+    }
+
+    private func tokenRefreshFailureRequiresSignIn(_ error: Error) -> Bool {
+        guard let error = error as? CodexMeterError else {
+            return false
+        }
+
+        switch error {
+        case .oauthMissingRefreshToken, .oauthTokenResponseInvalid:
+            return true
+        case .oauthTokenExchangeFailed(let detail):
+            let normalized = detail.lowercased()
+            return normalized.contains("invalid_grant")
+                || normalized.contains("expired")
+                || normalized.contains("revoked")
+                || normalized.contains("invalid refresh")
+                || normalized.contains("refresh token")
+        default:
+            return false
+        }
+    }
+
+    private func quotaRefreshErrorMessage(for accountID: String, error: Error) -> String {
+        if accountsRequiringSignIn.contains(accountID) {
+            return "Sign in required"
+        }
+
+        return error.localizedDescription
+    }
+}
+
+private enum AccountQuotaRefreshScope {
+    case activeAccount
+    case allAccounts
+
+    var refreshesActiveAccount: Bool {
+        switch self {
+        case .activeAccount, .allAccounts:
+            return true
+        }
+    }
+
+    var refreshesAccountList: Bool {
+        switch self {
+        case .activeAccount:
+            return false
+        case .allAccounts:
+            return true
+        }
+    }
 }
 
 private enum TokenRefreshMode {
     case force
     case ifNeeded
+}
+
+private struct AccountQuotaRefreshResult {
+    let currentError: Error?
+    let accountErrors: [String]
 }
 
 private struct TokenRefreshResult {

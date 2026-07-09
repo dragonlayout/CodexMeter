@@ -92,15 +92,6 @@ struct StatusPanelView: View {
             HStack {
                 SectionHeader(title: "Switch", systemImage: "arrow.triangle.2.circlepath")
                 Spacer()
-                Button {
-                    appCoordinator.refreshAllAccountQuotaState()
-                } label: {
-                    Image(systemName: appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise")
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.borderless)
-                .disabled(isRefreshingAnyQuota)
-                .help("Refresh account quotas")
 
                 Button {
                     appCoordinator.addAccountWithOAuth()
@@ -157,7 +148,7 @@ struct StatusPanelView: View {
             Button {
                 appCoordinator.refreshQuotaState()
             } label: {
-                SwiftUI.Label(isRefreshingAnyQuota ? "Refreshing" : "Refresh", systemImage: isRefreshingAnyQuota ? "hourglass" : "arrow.clockwise")
+                SwiftUI.Label(isRefreshingAnyQuota ? "Refreshing" : "Refresh Quotas", systemImage: isRefreshingAnyQuota ? "hourglass" : "arrow.clockwise")
             }
             .buttonStyle(.borderless)
             .disabled(isRefreshingAnyQuota)
@@ -187,6 +178,11 @@ struct StatusPanelView: View {
     }
 
     private func switchStatus(for account: CodexAccount) -> AccountSwitchStatus {
+        if appCoordinator.accountNeedsSignIn(for: account.id),
+           let failure = appCoordinator.tokenRefreshFailure(for: account.id) {
+            return .needsSignIn(failure)
+        }
+
         if account.id == accountStore.document.activeAccountId {
             return .active
         }
@@ -210,6 +206,7 @@ private enum AccountSwitchStatus: Equatable {
     case ready
     case needsRefresh
     case refreshFailed(String)
+    case needsSignIn(String)
     case unknown
 
     var title: String {
@@ -222,6 +219,8 @@ private enum AccountSwitchStatus: Equatable {
             return "Needs refresh"
         case .refreshFailed:
             return "Refresh failed"
+        case .needsSignIn:
+            return "Sign in required"
         case .unknown:
             return "Unknown"
         }
@@ -237,6 +236,8 @@ private enum AccountSwitchStatus: Equatable {
             return "clock.arrow.circlepath"
         case .refreshFailed:
             return "exclamationmark.triangle.fill"
+        case .needsSignIn:
+            return "person.crop.circle.badge.exclamationmark"
         case .unknown:
             return "questionmark.circle"
         }
@@ -252,6 +253,8 @@ private enum AccountSwitchStatus: Equatable {
             return .orange
         case .refreshFailed:
             return .red
+        case .needsSignIn:
+            return .red
         case .unknown:
             return .secondary
         }
@@ -259,7 +262,7 @@ private enum AccountSwitchStatus: Equatable {
 
     var isSwitchable: Bool {
         switch self {
-        case .active, .unknown:
+        case .active, .needsSignIn, .unknown:
             return false
         case .ready, .needsRefresh, .refreshFailed:
             return true

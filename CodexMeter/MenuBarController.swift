@@ -161,7 +161,7 @@ final class MenuBarController: NSObject {
         importItem.target = self
         menu.addItem(importItem)
 
-        let refreshItem = NSMenuItem(title: "Refresh", action: #selector(refresh), keyEquivalent: "r")
+        let refreshItem = NSMenuItem(title: "Refresh Quotas", action: #selector(refresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 

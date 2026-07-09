@@ -9,6 +9,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var quotaStore: CodexQuotaStore
     @Published private(set) var menuBarDisplayStore: MenuBarDisplayStore
     @Published private(set) var launchAtLoginController: LaunchAtLoginController
+    @Published private(set) var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
     @Published var isLoggingIn = false
     @Published var isSwitching = false
     @Published var isRefreshingQuota = false
@@ -19,10 +20,10 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var accountsRequiringSignIn: Set<String> = []
 
     let authWriter: CodexAuthWriter
-    private static let quotaRefreshIntervalNanoseconds: UInt64 = 60 * 1_000_000_000
     private let loginService: CodexOAuthLoginService
     private let quotaService: CodexQuotaService
     private var quotaRefreshTask: Task<Void, Never>?
+    private var quotaRefreshSettingsCancellable: AnyCancellable?
 
     init() {
         self.accountStore = CodexAccountStore()
@@ -30,9 +31,11 @@ final class AppCoordinator: ObservableObject {
         self.quotaStore = CodexQuotaStore()
         self.menuBarDisplayStore = MenuBarDisplayStore()
         self.launchAtLoginController = LaunchAtLoginController()
+        self.quotaRefreshSettingsStore = QuotaRefreshSettingsStore()
         self.authWriter = CodexAuthWriter()
         self.loginService = CodexOAuthLoginService()
         self.quotaService = CodexQuotaService()
+        observeQuotaRefreshSettings()
     }
 
     init(
@@ -41,6 +44,7 @@ final class AppCoordinator: ObservableObject {
         quotaStore: CodexQuotaStore,
         menuBarDisplayStore: MenuBarDisplayStore? = nil,
         launchAtLoginController: LaunchAtLoginController,
+        quotaRefreshSettingsStore: QuotaRefreshSettingsStore? = nil,
         authWriter: CodexAuthWriter,
         loginService: CodexOAuthLoginService,
         quotaService: CodexQuotaService = CodexQuotaService()
@@ -50,9 +54,11 @@ final class AppCoordinator: ObservableObject {
         self.quotaStore = quotaStore
         self.menuBarDisplayStore = menuBarDisplayStore ?? MenuBarDisplayStore()
         self.launchAtLoginController = launchAtLoginController
+        self.quotaRefreshSettingsStore = quotaRefreshSettingsStore ?? QuotaRefreshSettingsStore()
         self.authWriter = authWriter
         self.loginService = loginService
         self.quotaService = quotaService
+        observeQuotaRefreshSettings()
     }
 
     func start() {
@@ -74,7 +80,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func refreshQuotaState() {
-        refreshAccountQuotaState(scope: .allAccounts)
+        refreshAccountQuotaState(scope: accountQuotaRefreshScope(from: quotaRefreshSettingsStore.configuration.manualScope))
     }
 
     func refreshCurrentQuotaState() {
@@ -85,15 +91,39 @@ final class AppCoordinator: ObservableObject {
         refreshAccountQuotaState(scope: .allAccounts)
     }
 
+    private func observeQuotaRefreshSettings() {
+        quotaRefreshSettingsCancellable = quotaRefreshSettingsStore.$configuration
+            .map { configuration in
+                QuotaAutoRefreshConfiguration(
+                    scope: configuration.autoRefreshScope,
+                    interval: configuration.autoRefreshInterval
+                )
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.restartQuotaRefreshLoop()
+                }
+            }
+    }
+
     private func startQuotaRefreshLoop() {
-        guard quotaRefreshTask == nil else {
+        restartQuotaRefreshLoop()
+    }
+
+    private func restartQuotaRefreshLoop() {
+        quotaRefreshTask?.cancel()
+        quotaRefreshTask = nil
+
+        guard let interval = quotaRefreshSettingsStore.configuration.autoRefreshInterval.nanoseconds else {
             return
         }
 
         quotaRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(nanoseconds: Self.quotaRefreshIntervalNanoseconds)
+                    try await Task.sleep(nanoseconds: interval)
                 } catch {
                     return
                 }
@@ -107,7 +137,8 @@ final class AppCoordinator: ObservableObject {
                         return false
                     }
 
-                    self.refreshCurrentQuotaState()
+                    let scope = self.accountQuotaRefreshScope(from: self.quotaRefreshSettingsStore.configuration.autoRefreshScope)
+                    self.refreshAccountQuotaState(scope: scope)
                     return true
                 }
 
@@ -115,6 +146,15 @@ final class AppCoordinator: ObservableObject {
                     return
                 }
             }
+        }
+    }
+
+    private func accountQuotaRefreshScope(from scope: QuotaRefreshAccountScope) -> AccountQuotaRefreshScope {
+        switch scope {
+        case .activeAccount:
+            return .activeAccount
+        case .allAccounts:
+            return .allAccounts
         }
     }
 
@@ -560,6 +600,11 @@ private enum TokenRefreshMode {
 private struct AccountQuotaRefreshResult {
     let currentError: Error?
     let accountErrors: [String]
+}
+
+private struct QuotaAutoRefreshConfiguration: Equatable {
+    let scope: QuotaRefreshAccountScope
+    let interval: QuotaAutoRefreshInterval
 }
 
 private struct TokenRefreshResult {

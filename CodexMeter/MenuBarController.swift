@@ -161,7 +161,8 @@ final class MenuBarController: NSObject {
         importItem.target = self
         menu.addItem(importItem)
 
-        let refreshItem = NSMenuItem(title: "Refresh Quotas", action: #selector(refresh), keyEquivalent: "r")
+        let refreshTitle = appCoordinator.quotaRefreshSettingsStore.configuration.manualScope.refreshMenuTitle
+        let refreshItem = NSMenuItem(title: refreshTitle, action: #selector(refresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 

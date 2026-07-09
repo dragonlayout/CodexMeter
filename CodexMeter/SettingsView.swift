@@ -156,6 +156,7 @@ private struct GeneralSettingsView: View {
     @ObservedObject private var launchAtLoginController: LaunchAtLoginController
     @ObservedObject private var authWriter: CodexAuthWriter
     @ObservedObject private var accountStore: CodexAccountStore
+    @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
     private let appCoordinator: AppCoordinator
 
     init(appCoordinator: AppCoordinator) {
@@ -163,6 +164,7 @@ private struct GeneralSettingsView: View {
         _launchAtLoginController = ObservedObject(wrappedValue: appCoordinator.launchAtLoginController)
         _authWriter = ObservedObject(wrappedValue: appCoordinator.authWriter)
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
+        _quotaRefreshSettingsStore = ObservedObject(wrappedValue: appCoordinator.quotaRefreshSettingsStore)
     }
 
     var body: some View {
@@ -181,6 +183,30 @@ private struct GeneralSettingsView: View {
                         .font(.caption)
                     .foregroundStyle(.orange)
                 }
+            }
+
+            Section("Quota Refresh") {
+                Picker("Refresh button", selection: manualRefreshScope) {
+                    ForEach(QuotaRefreshAccountScope.allCases) { scope in
+                        Text(scope.displayName).tag(scope)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Picker("Auto refresh", selection: autoRefreshInterval) {
+                    ForEach(QuotaAutoRefreshInterval.allCases) { interval in
+                        Text(interval.displayName).tag(interval)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Picker("Auto refresh accounts", selection: autoRefreshScope) {
+                    ForEach(QuotaRefreshAccountScope.allCases) { scope in
+                        Text(scope.displayName).tag(scope)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(quotaRefreshSettingsStore.configuration.autoRefreshInterval == .off)
             }
 
             Section("Files") {
@@ -209,6 +235,30 @@ private struct GeneralSettingsView: View {
                 await Task.yield()
                 appCoordinator.refreshLocalState()
             }
+        }
+    }
+
+    private var manualRefreshScope: Binding<QuotaRefreshAccountScope> {
+        Binding {
+            quotaRefreshSettingsStore.configuration.manualScope
+        } set: { scope in
+            quotaRefreshSettingsStore.setManualScope(scope)
+        }
+    }
+
+    private var autoRefreshInterval: Binding<QuotaAutoRefreshInterval> {
+        Binding {
+            quotaRefreshSettingsStore.configuration.autoRefreshInterval
+        } set: { interval in
+            quotaRefreshSettingsStore.setAutoRefreshInterval(interval)
+        }
+    }
+
+    private var autoRefreshScope: Binding<QuotaRefreshAccountScope> {
+        Binding {
+            quotaRefreshSettingsStore.configuration.autoRefreshScope
+        } set: { scope in
+            quotaRefreshSettingsStore.setAutoRefreshScope(scope)
         }
     }
 }
@@ -433,11 +483,13 @@ private struct AccountsSettingsView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
+    @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
+        _quotaRefreshSettingsStore = ObservedObject(wrappedValue: appCoordinator.quotaRefreshSettingsStore)
     }
 
     var body: some View {
@@ -517,7 +569,7 @@ private struct AccountsSettingsView: View {
                     appCoordinator.refreshQuotaState()
                 } label: {
                     SwiftUI.Label(
-                        appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "Refreshing" : "Refresh Quotas",
+                        refreshButtonTitle,
                         systemImage: appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas ? "hourglass" : "arrow.clockwise"
                     )
                 }
@@ -547,6 +599,14 @@ private struct AccountsSettingsView: View {
             .map { quotaSnapshot(for: $0).lastRefreshDate }
             .compactMap(\.self)
         return dates.max()
+    }
+
+    private var refreshButtonTitle: String {
+        if appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas {
+            return "Refreshing"
+        }
+
+        return quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {

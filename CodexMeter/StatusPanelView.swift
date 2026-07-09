@@ -4,6 +4,7 @@ struct StatusPanelView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
+    @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
 
     private let onOpenSettings: () -> Void
 
@@ -17,6 +18,7 @@ struct StatusPanelView: View {
         _ = onQuit
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
+        _quotaRefreshSettingsStore = ObservedObject(wrappedValue: appCoordinator.quotaRefreshSettingsStore)
     }
 
     var body: some View {
@@ -148,7 +150,7 @@ struct StatusPanelView: View {
             Button {
                 appCoordinator.refreshQuotaState()
             } label: {
-                SwiftUI.Label(isRefreshingAnyQuota ? "Refreshing" : "Refresh Quotas", systemImage: isRefreshingAnyQuota ? "hourglass" : "arrow.clockwise")
+                SwiftUI.Label(refreshButtonTitle, systemImage: isRefreshingAnyQuota ? "hourglass" : "arrow.clockwise")
             }
             .buttonStyle(.borderless)
             .disabled(isRefreshingAnyQuota)
@@ -159,6 +161,14 @@ struct StatusPanelView: View {
 
     private var isRefreshingAnyQuota: Bool {
         appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas
+    }
+
+    private var refreshButtonTitle: String {
+        if isRefreshingAnyQuota {
+            return "Refreshing"
+        }
+
+        return quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle
     }
 
     private var lastUpdatedText: String {

@@ -484,6 +484,7 @@ private struct AccountsSettingsView: View {
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
     @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
+    @State private var expandedAccountIDs: Set<String> = []
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
@@ -504,10 +505,10 @@ private struct AccountsSettingsView: View {
                         onImport: { appCoordinator.importCurrentCodexAuth() }
                     )
                 } else {
-                    LazyVGrid(columns: accountColumns, alignment: .leading, spacing: 12) {
-                        ForEach(accountStore.accounts) { account in
+                    VStack(spacing: 0) {
+                        ForEach(Array(orderedAccounts.enumerated()), id: \.element.id) { index, account in
                             let quota = quotaSnapshot(for: account)
-                            AccountOverviewCard(
+                            AccountSettingsRow(
                                 account: account,
                                 email: CodexAccountDisplay.email(for: account),
                                 plan: CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType),
@@ -518,11 +519,23 @@ private struct AccountsSettingsView: View {
                                 isSwitching: appCoordinator.isSwitching,
                                 tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id),
                                 needsSignIn: appCoordinator.accountNeedsSignIn(for: account.id),
+                                isExpanded: expandedAccountIDs.contains(account.id),
+                                onToggleDetails: { toggleDetails(for: account.id) },
                                 onUse: { appCoordinator.switchToAccount(account) },
                                 onRemove: { appCoordinator.removeAccount(account) }
                             )
+
+                            if index < orderedAccounts.count - 1 {
+                                Divider()
+                                    .padding(.leading, 58)
+                            }
                         }
                     }
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.secondary.opacity(0.12), lineWidth: 0.8)
+                    )
                 }
 
                 if let error = appCoordinator.lastError {
@@ -588,12 +601,6 @@ private struct AccountsSettingsView: View {
         }
     }
 
-    private var accountColumns: [GridItem] {
-        [
-            GridItem(.adaptive(minimum: 330, maximum: 460), spacing: 12, alignment: .top)
-        ]
-    }
-
     private var latestRefreshDate: Date? {
         let dates = accountStore.accounts
             .map { quotaSnapshot(for: $0).lastRefreshDate }
@@ -609,6 +616,21 @@ private struct AccountsSettingsView: View {
         return quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle
     }
 
+    private var orderedAccounts: [CodexAccount] {
+        let activeID = accountStore.document.activeAccountId
+        return accountStore.accounts.sorted { lhs, rhs in
+            if lhs.id == activeID {
+                return true
+            }
+
+            if rhs.id == activeID {
+                return false
+            }
+
+            return lhs.createdAt < rhs.createdAt
+        }
+    }
+
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
         if account.id == accountStore.document.activeAccountId {
             return quotaStore.snapshot
@@ -616,9 +638,17 @@ private struct AccountsSettingsView: View {
 
         return quotaStore.snapshot(for: account)
     }
+
+    private func toggleDetails(for accountID: String) {
+        if expandedAccountIDs.contains(accountID) {
+            expandedAccountIDs.remove(accountID)
+        } else {
+            expandedAccountIDs.insert(accountID)
+        }
+    }
 }
 
-private struct AccountOverviewCard: View {
+private struct AccountSettingsRow: View {
     let account: CodexAccount
     let email: String
     let plan: CodexPlan
@@ -629,85 +659,87 @@ private struct AccountOverviewCard: View {
     let isSwitching: Bool
     let tokenFailure: String?
     let needsSignIn: Bool
+    let isExpanded: Bool
+    let onToggleDetails: () -> Void
     let onUse: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            header
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Rectangle()
+                    .fill(isActive ? Color.accentColor : Color.clear)
+                    .frame(width: 3, height: 48)
+                    .clipShape(Capsule())
 
-            Divider()
+                Image(systemName: isActive ? "checkmark.circle.fill" : accountIconName)
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+                    .frame(width: 28, height: 28)
 
-            HStack(alignment: .top, spacing: 14) {
-                AccountMetricColumn(title: "5H", value: quota.fiveHourWindow, systemImage: "timer")
-                Divider()
-                AccountMetricColumn(title: "Week", value: quota.weeklyWindow, systemImage: "calendar")
-                Divider()
-                AccountMetricColumn(title: "Reset", value: quota.resetHint, systemImage: "arrow.counterclockwise.circle")
+                identityBlock
+
+                Spacer(minLength: 12)
+
+                actionRow
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 9)
 
-            VStack(spacing: 7) {
-                AccountDetailRow(title: "Token", value: tokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
+            HStack(spacing: 12) {
+                SettingsQuotaBar(title: "5H", meter: quota.fiveHourMeter)
+                SettingsQuotaBar(title: "Week", meter: quota.weeklyMeter)
+                AccountRowStatusPill(title: compactTokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
 
-                if subscription.hasAnyValue {
-                    AccountDetailRow(title: "Subscription", value: subscriptionText, systemImage: "calendar.badge.checkmark")
+                Spacer(minLength: 8)
+
+                if let updatedText {
+                    Text(updatedText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.bottom, isExpanded ? 10 : 12)
 
-            if let tokenFailure {
-                SettingsStatusMessage(
-                    text: tokenFailure,
-                    systemImage: "exclamationmark.triangle",
-                    color: needsSignIn ? .red : .orange
-                )
+            if isExpanded {
+                Divider()
+                    .padding(.leading, 58)
+
+                detailBlock
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
             }
-
-            Spacer(minLength: 0)
-
-            actionRow
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isActive ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.12), lineWidth: isActive ? 1.2 : 0.8)
-        )
+        .background(rowBackground)
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: isActive ? "checkmark.circle.fill" : accountIconName)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                .frame(width: 26, height: 26)
+    private var identityBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(email)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(email)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
+            HStack(spacing: 6) {
                 Text(account.displayName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                HStack(spacing: 6) {
-                    SettingsPlanBadge(plan: plan)
+                SettingsPlanBadge(plan: plan)
 
-                    if isActive {
-                        SettingsPill(text: "Active", color: Color.accentColor)
-                    }
-
-                    SettingsPill(text: account.kind == .chatgptOAuth ? "OAuth" : "API Key", color: Color(nsColor: .systemGray))
+                if isActive {
+                    SettingsPill(text: "Active", color: Color.accentColor)
                 }
-            }
 
-            Spacer(minLength: 8)
+                SettingsPill(text: account.kind == .chatgptOAuth ? "OAuth" : "API Key", color: Color(nsColor: .systemGray))
+            }
         }
+        .layoutPriority(1)
     }
 
     private var actionRow: some View {
@@ -719,7 +751,14 @@ private struct AccountOverviewCard: View {
             }
             .disabled(isActive || isSwitching)
 
-            Spacer()
+            Button {
+                onToggleDetails()
+            } label: {
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.borderless)
+            .help(isExpanded ? "Hide details" : "Show details")
 
             Button(role: .destructive) {
                 onRemove()
@@ -730,8 +769,31 @@ private struct AccountOverviewCard: View {
         }
     }
 
+    private var detailBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AccountDetailRow(title: "Token", value: tokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
+            AccountDetailRow(title: "Reset credits", value: resetCreditsText, systemImage: "arrow.counterclockwise.circle")
+
+            if subscription.hasAnyValue {
+                AccountDetailRow(title: "Subscription", value: subscriptionText, systemImage: "calendar.badge.checkmark")
+            }
+
+            if let tokenFailure {
+                SettingsStatusMessage(
+                    text: tokenFailure,
+                    systemImage: "exclamationmark.triangle",
+                    color: needsSignIn ? .red : .orange
+                )
+            }
+        }
+    }
+
     private var accountIconName: String {
         account.kind == .chatgptOAuth ? "person.crop.circle" : "key"
+    }
+
+    private var rowBackground: Color {
+        isActive ? Color.accentColor.opacity(0.05) : Color.clear
     }
 
     private var tokenStatusText: String {
@@ -758,6 +820,26 @@ private struct AccountOverviewCard: View {
         return "Ready"
     }
 
+    private var compactTokenStatusText: String {
+        if needsSignIn {
+            return "Sign in"
+        }
+
+        if tokenFailure != nil {
+            return "Failed"
+        }
+
+        if account.kind != .chatgptOAuth {
+            return "Static"
+        }
+
+        if tokenState.needsRefresh {
+            return "Refresh"
+        }
+
+        return "Ready"
+    }
+
     private var tokenStatusIcon: String {
         if needsSignIn || tokenFailure != nil || tokenState.needsRefresh {
             return "exclamationmark.triangle"
@@ -778,6 +860,16 @@ private struct AccountOverviewCard: View {
         return Color.secondary
     }
 
+    private var resetCreditsText: String {
+        var parts = [quota.resetHint]
+
+        if let nextExpiryDate = quota.resetCredits.nextExpiryDate {
+            parts.append("expires in \(SettingsRelativeTime.shortDuration(until: nextExpiryDate))")
+        }
+
+        return parts.joined(separator: " · ")
+    }
+
     private var subscriptionText: String {
         if let activeUntil = subscription.activeUntil {
             return "Ends \(SettingsDateText.compact(activeUntil))"
@@ -793,26 +885,123 @@ private struct AccountOverviewCard: View {
 
         return "Not available"
     }
+
+    private var updatedText: String? {
+        quota.lastRefreshDate.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" }
+    }
 }
 
-private struct AccountMetricColumn: View {
+private struct SettingsQuotaBar: View {
     let title: String
-    let value: String
-    let systemImage: String
+    let meter: CodexQuotaMeterSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            SwiftUI.Label(title, systemImage: systemImage)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-            Text(value)
-                .font(.callout.weight(.semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(valueText)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+
+            SettingsQuotaProgressBar(percent: meter.remainingPercent)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: 150, alignment: .leading)
+        .help(helpText)
+    }
+
+    private var valueText: String {
+        guard let remainingPercent = meter.remainingPercent else {
+            return compactStatus(meter.statusText)
+        }
+
+        return "\(remainingPercent)%"
+    }
+
+    private var helpText: String {
+        guard let resetDate = meter.resetDate else {
+            return "\(title): \(valueText)"
+        }
+
+        return "\(title): \(valueText) left, resets \(resetDate.formatted(date: .omitted, time: .standard))"
+    }
+
+    private func compactStatus(_ text: String) -> String {
+        switch text {
+        case "Sign in to load", "Not loaded":
+            return "--"
+        case "Unavailable", "Not supported":
+            return "N/A"
+        default:
+            return text
+        }
+    }
+}
+
+private struct SettingsQuotaProgressBar: View {
+    let percent: Int?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.14))
+                Capsule()
+                    .fill(SettingsQuotaTone.color(for: percent))
+                    .frame(width: fillWidth(in: proxy.size.width))
+            }
+        }
+        .frame(height: 5)
+    }
+
+    private func fillWidth(in width: CGFloat) -> CGFloat {
+        guard let percent else {
+            return max(4, width * 0.08)
+        }
+
+        return max(4, width * CGFloat(max(0, min(100, percent))) / 100)
+    }
+}
+
+private enum SettingsQuotaTone {
+    static func color(for percent: Int?) -> Color {
+        guard let percent else {
+            return Color.secondary.opacity(0.28)
+        }
+
+        if percent >= 50 {
+            return .green
+        }
+
+        if percent >= 20 {
+            return .yellow
+        }
+
+        return .red
+    }
+}
+
+private struct AccountRowStatusPill: View {
+    let title: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        SwiftUI.Label(title, systemImage: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.10), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.18), lineWidth: 0.8))
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -941,6 +1130,25 @@ private struct SettingsStatusMessage: View {
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private enum SettingsRelativeTime {
+    static func shortDuration(until date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        let minutes = (seconds % 3_600) / 60
+
+        if days > 0 {
+            return hours > 0 ? "\(days)d \(hours)h" : "\(days)d"
+        }
+
+        if hours > 0 {
+            return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
+        }
+
+        return "\(max(1, minutes))m"
     }
 }
 

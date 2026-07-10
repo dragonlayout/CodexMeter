@@ -1,10 +1,15 @@
 import SwiftUI
 
 struct StatusPanelView: View {
+    static let preferredSize = NSSize(width: 390, height: 520)
+    static let outerCornerRadius: CGFloat = 14
+
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
     @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
+
+    @Environment(\.colorScheme) private var colorScheme
 
     private let onOpenSettings: () -> Void
 
@@ -36,8 +41,30 @@ struct StatusPanelView: View {
             Divider()
             footer
         }
-        .frame(width: 390, height: 500)
-        .background(.regularMaterial)
+        .frame(width: Self.preferredSize.width, height: Self.preferredSize.height)
+        .background(panelBackground)
+        .clipShape(RoundedRectangle(cornerRadius: Self.outerCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.outerCornerRadius, style: .continuous)
+                .strokeBorder(panelBorderColor, lineWidth: 0.8)
+        }
+    }
+
+    private var panelBackground: some View {
+        ZStack {
+            CodexPanelMaterialBackground(cornerRadius: Self.outerCornerRadius)
+
+            Color(nsColor: colorScheme == .dark ? .controlBackgroundColor : .windowBackgroundColor)
+                .opacity(colorScheme == .dark ? 0.10 : 0.06)
+        }
+    }
+
+    private var panelBorderColor: Color {
+        if colorScheme == .dark {
+            return Color.white.opacity(0.12)
+        }
+
+        return Color.black.opacity(0.12)
     }
 
     private var header: some View {

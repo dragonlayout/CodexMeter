@@ -8,7 +8,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
     private let appCoordinator: AppCoordinator
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
-    private let panelSize = NSSize(width: 380, height: 520)
+    private let panelSize = StatusPanelView.preferredSize
     private let screenPadding: CGFloat = 8
     private var panel: CodexMeterPanel?
     private var hostingView: NSHostingView<StatusPanelView>?
@@ -75,7 +75,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
 
         let hostingView = NSHostingView(rootView: makeRootView())
         hostingView.wantsLayer = true
-        hostingView.layer?.cornerRadius = 8
+        hostingView.layer?.cornerRadius = StatusPanelView.outerCornerRadius
         hostingView.layer?.cornerCurve = .continuous
         hostingView.layer?.masksToBounds = true
 
@@ -125,10 +125,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
             max(buttonRect.midX - panelSize.width / 2, visibleFrame.minX + screenPadding),
             visibleFrame.maxX - panelSize.width - screenPadding
         )
-        let y = max(
-            visibleFrame.minY + screenPadding,
-            buttonRect.minY - panelSize.height - screenPadding
-        )
+        let y = max(visibleFrame.maxY - panelSize.height, visibleFrame.minY + screenPadding)
 
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: panelSize), display: true)
     }

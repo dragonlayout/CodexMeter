@@ -12,6 +12,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
     @Published var isLoggingIn = false
     @Published var isSwitching = false
+    @Published private(set) var switchingAccountID: String?
     @Published var isRefreshingQuota = false
     @Published var isRefreshingAccountQuotas = false
     @Published var lastMessage: String?
@@ -208,6 +209,7 @@ final class AppCoordinator: ObservableObject {
         }
 
         isSwitching = true
+        switchingAccountID = account.id
         lastError = nil
         lastMessage = "Switching account..."
 
@@ -233,6 +235,7 @@ final class AppCoordinator: ObservableObject {
             }
 
             isSwitching = false
+            switchingAccountID = nil
             refreshLocalState()
         }
     }

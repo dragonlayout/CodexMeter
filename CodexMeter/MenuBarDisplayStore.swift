@@ -676,23 +676,45 @@ extension MenuBarDisplayConfiguration {
             lines.append("No active Codex account")
         }
 
-        lines.append("5H: \(snapshot.quota.fiveHourWindow)")
-        lines.append("Weekly: \(snapshot.quota.weeklyWindow)")
+        lines.append("5H: \(tooltipText(for: snapshot.quota.displayMeter(snapshot.quota.fiveHourMeter)))")
+        lines.append("Weekly: \(tooltipText(for: snapshot.quota.displayMeter(snapshot.quota.weeklyMeter)))")
 
         if snapshot.isRefreshingQuota {
             lines.append("Refreshing...")
+        } else if let error = snapshot.quota.lastError {
+            if let latest = snapshot.latestRefreshDate {
+                lines.append("Showing data from: \(latest.formatted(date: .omitted, time: .standard))")
+            }
+            lines.append("Refresh failed: \(compactError(error))")
         } else if let latest = snapshot.latestRefreshDate {
             lines.append("Updated: \(latest.formatted(date: .omitted, time: .standard))")
         }
 
         return lines.joined(separator: "\n")
     }
+
+    private func tooltipText(for meter: CodexQuotaMeterSnapshot) -> String {
+        guard let remainingPercent = meter.remainingPercent else {
+            return meter.statusText
+        }
+
+        return "\(remainingPercent)% left"
+    }
+
+    private func compactError(_ error: String) -> String {
+        let firstLine = error.split(whereSeparator: \.isNewline).first.map(String.init) ?? error
+        guard firstLine.count > 160 else {
+            return firstLine
+        }
+        return "\(firstLine.prefix(157))..."
+    }
 }
 
 private extension MenuBarDisplayModuleConfiguration {
     func render(snapshot: MenuBarDisplaySnapshot, showDescriptiveLabels: Bool) -> MenuBarDisplayModuleRender {
-        let meter = id.meter(snapshot: snapshot)
-        let percentText = meter.remainingPercent.map { "\($0)%" } ?? meter.statusText.codexMenuBarStatusText
+        let meter = snapshot.quota.displayMeter(id.meter(snapshot: snapshot))
+        let basePercentText = meter.remainingPercent.map { "\($0)%" } ?? meter.statusText.codexMenuBarStatusText
+        let percentText = snapshot.quota.lastError == nil ? basePercentText : "\(basePercentText) ⚠︎"
         let percent = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 } ?? 0.5
         let percentage = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 }
         let resetMinutes = meter.resetDate.map { max(0, Int($0.timeIntervalSinceNow / 60)) }

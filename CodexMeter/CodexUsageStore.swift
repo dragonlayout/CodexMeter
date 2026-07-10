@@ -93,6 +93,16 @@ struct CodexQuotaSnapshot: Equatable {
     var resetCredits: CodexResetCreditsSnapshot
     var planType: String?
     var lastRefreshDate: Date?
+    var lastAttemptDate: Date?
+    var lastError: String?
+
+    var isStale: Bool {
+        lastError != nil && lastRefreshDate != nil
+    }
+
+    var hasSuccessfulData: Bool {
+        lastRefreshDate != nil
+    }
 
     static let signedOut = CodexQuotaSnapshot(
         fiveHourWindow: "Sign in to load",
@@ -102,7 +112,9 @@ struct CodexQuotaSnapshot: Equatable {
         weeklyMeter: .signedOut(title: "Weekly"),
         resetCredits: .signedOut,
         planType: nil,
-        lastRefreshDate: nil
+        lastRefreshDate: nil,
+        lastAttemptDate: nil,
+        lastError: nil
     )
 
     static func notLoaded(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -115,7 +127,9 @@ struct CodexQuotaSnapshot: Equatable {
                 weeklyMeter: .unsupported(title: "Weekly"),
                 resetCredits: .unsupported,
                 planType: nil,
-                lastRefreshDate: nil
+                lastRefreshDate: nil,
+                lastAttemptDate: nil,
+                lastError: nil
             )
         }
 
@@ -127,7 +141,40 @@ struct CodexQuotaSnapshot: Equatable {
             weeklyMeter: .pending(title: "Weekly"),
             resetCredits: .pending,
             planType: nil,
-            lastRefreshDate: nil
+            lastRefreshDate: nil,
+            lastAttemptDate: nil,
+            lastError: nil
+        )
+    }
+
+    func displayMeter(_ meter: CodexQuotaMeterSnapshot, now: Date = Date()) -> CodexQuotaMeterSnapshot {
+        guard isStale,
+              let resetDate = meter.resetDate,
+              resetDate <= now
+        else {
+            return meter
+        }
+
+        return CodexQuotaMeterSnapshot(
+            title: meter.title,
+            remainingPercent: nil,
+            resetDate: nil,
+            statusText: "Awaiting update"
+        )
+    }
+
+    func displayResetCredits(now: Date = Date()) -> CodexResetCreditsSnapshot {
+        guard isStale,
+              let nextExpiryDate = resetCredits.nextExpiryDate,
+              nextExpiryDate <= now
+        else {
+            return resetCredits
+        }
+
+        return CodexResetCreditsSnapshot(
+            availableCount: nil,
+            nextExpiryDate: nil,
+            statusText: resetCredits.availableCount.map { "Last known: \($0)" } ?? "Awaiting update"
         )
     }
 }
@@ -234,13 +281,18 @@ final class CodexQuotaStore: ObservableObject {
             return
         }
 
-        let next = Self.errorSnapshot(message, account: activeAccount)
+        let previous = accountSnapshots[activeAccount.id]
+        let next = Self.errorSnapshot(message, account: activeAccount, previous: previous)
         snapshot = next
         accountSnapshots[activeAccount.id] = next
     }
 
     func applyAccountError(_ message: String, account: CodexAccount) {
-        accountSnapshots[account.id] = Self.errorSnapshot(message, account: account)
+        accountSnapshots[account.id] = Self.errorSnapshot(
+            message,
+            account: account,
+            previous: accountSnapshots[account.id]
+        )
     }
 
     func snapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -265,6 +317,7 @@ final class CodexQuotaStore: ObservableObject {
             )
         } ?? .pending
 
+        let refreshDate = Date()
         return CodexQuotaSnapshot(
             fiveHourWindow: fiveHourMeter.remainingPercent.map { "\($0)% left" } ?? fiveHourMeter.statusText,
             weeklyWindow: weeklyMeter.remainingPercent.map { "\($0)% left" } ?? weeklyMeter.statusText,
@@ -273,11 +326,25 @@ final class CodexQuotaStore: ObservableObject {
             weeklyMeter: weeklyMeter,
             resetCredits: resetCredits,
             planType: quota?.planType,
-            lastRefreshDate: Date()
+            lastRefreshDate: refreshDate,
+            lastAttemptDate: refreshDate,
+            lastError: nil
         )
     }
 
-    private static func errorSnapshot(_ message: String, account: CodexAccount) -> CodexQuotaSnapshot {
+    private static func errorSnapshot(
+        _ message: String,
+        account: CodexAccount,
+        previous: CodexQuotaSnapshot?
+    ) -> CodexQuotaSnapshot {
+        let attemptDate = Date()
+
+        if var previous, previous.hasSuccessfulData {
+            previous.lastAttemptDate = attemptDate
+            previous.lastError = message
+            return previous
+        }
+
         let statusText = account.kind == .chatgptOAuth ? "Unavailable" : "Not supported"
 
         return CodexQuotaSnapshot(
@@ -302,7 +369,9 @@ final class CodexQuotaStore: ObservableObject {
                 statusText: statusText
             ),
             planType: nil,
-            lastRefreshDate: Date()
+            lastRefreshDate: nil,
+            lastAttemptDate: attemptDate,
+            lastError: message
         )
     }
 }

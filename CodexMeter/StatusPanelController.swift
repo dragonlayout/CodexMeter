@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -8,12 +9,16 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
     private let appCoordinator: AppCoordinator
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
-    private let panelSize = StatusPanelView.preferredSize
     private let screenPadding: CGFloat = 8
     private var panel: CodexMeterPanel?
     private var hostingView: NSHostingView<StatusPanelView>?
     private weak var anchorButton: NSStatusBarButton?
     private var isClosing = false
+    private var cancellables = Set<AnyCancellable>()
+
+    private var panelSize: NSSize {
+        StatusPanelView.preferredSize(accountCount: appCoordinator.accountStore.accounts.count)
+    }
 
     init(
         appCoordinator: AppCoordinator,
@@ -24,6 +29,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         super.init()
+        observePreferredSize()
     }
 
     func toggle(relativeTo button: NSStatusBarButton?) {
@@ -108,6 +114,29 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
             },
             onQuit: onQuit
         )
+    }
+
+    private func observePreferredSize() {
+        appCoordinator.accountStore.$document
+            .map { $0.accounts.count }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.resizePanelIfNeeded()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func resizePanelIfNeeded() {
+        guard let panel else {
+            return
+        }
+
+        if let anchorButton {
+            position(panel, relativeTo: anchorButton)
+        } else {
+            panel.setContentSize(panelSize)
+        }
     }
 
     private func position(_ panel: NSPanel, relativeTo button: NSStatusBarButton) {

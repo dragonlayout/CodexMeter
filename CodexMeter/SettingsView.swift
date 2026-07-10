@@ -688,8 +688,8 @@ private struct AccountSettingsRow: View {
             .padding(.bottom, 9)
 
             HStack(spacing: 12) {
-                SettingsQuotaBar(title: "5H", meter: quota.fiveHourMeter)
-                SettingsQuotaBar(title: "Week", meter: quota.weeklyMeter)
+                SettingsQuotaBar(title: "5H", meter: quota.displayMeter(quota.fiveHourMeter))
+                SettingsQuotaBar(title: "Week", meter: quota.displayMeter(quota.weeklyMeter))
                 AccountRowStatusPill(title: compactTokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
 
                 Spacer(minLength: 8)
@@ -773,6 +773,14 @@ private struct AccountSettingsRow: View {
         VStack(alignment: .leading, spacing: 8) {
             AccountDetailRow(title: "Token", value: tokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
             AccountDetailRow(title: "Reset credits", value: resetCreditsText, systemImage: "arrow.counterclockwise.circle")
+
+            if let quotaError = quota.lastError {
+                SettingsStatusMessage(
+                    text: quota.hasSuccessfulData ? "Quota refresh failed. Showing last successful data. \(quotaError)" : quotaError,
+                    systemImage: "exclamationmark.triangle",
+                    color: .orange
+                )
+            }
 
             if subscription.hasAnyValue {
                 AccountDetailRow(title: "Subscription", value: subscriptionText, systemImage: "calendar.badge.checkmark")
@@ -861,9 +869,10 @@ private struct AccountSettingsRow: View {
     }
 
     private var resetCreditsText: String {
-        var parts = [quota.resetHint]
+        let resetCredits = quota.displayResetCredits()
+        var parts = [resetCredits.availableCount.map { "\($0) available" } ?? resetCredits.statusText]
 
-        if let nextExpiryDate = quota.resetCredits.nextExpiryDate {
+        if let nextExpiryDate = resetCredits.nextExpiryDate {
             parts.append("expires in \(SettingsRelativeTime.shortDuration(until: nextExpiryDate))")
         }
 
@@ -887,7 +896,10 @@ private struct AccountSettingsRow: View {
     }
 
     private var updatedText: String? {
-        quota.lastRefreshDate.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" }
+        quota.lastRefreshDate.map {
+            let prefix = quota.isStale ? "Data from" : "Updated"
+            return "\(prefix) \($0.formatted(date: .omitted, time: .shortened))"
+        }
     }
 }
 
@@ -935,7 +947,7 @@ private struct SettingsQuotaBar: View {
 
     private func compactStatus(_ text: String) -> String {
         switch text {
-        case "Sign in to load", "Not loaded":
+        case "Sign in to load", "Not loaded", "Awaiting update":
             return "--"
         case "Unavailable", "Not supported":
             return "N/A"

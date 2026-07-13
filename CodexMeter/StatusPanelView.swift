@@ -5,8 +5,8 @@ struct StatusPanelView: View {
     static let outerCornerRadius: CGFloat = 14
 
     static func preferredSize(accountCount: Int) -> NSSize {
-        let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 4))
-        let height = min(560, max(420, 360 + visibleOtherAccountCount * 56))
+        let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 3))
+        let height = min(560, max(420, 350 + visibleOtherAccountCount * 62))
         return NSSize(width: preferredWidth, height: height)
     }
 
@@ -37,9 +37,7 @@ struct StatusPanelView: View {
             header
 
             VStack(alignment: .leading, spacing: 12) {
-                quotaSection
-                switchSection
-                messageArea
+                accountSection
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
@@ -79,39 +77,8 @@ struct StatusPanelView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            if let account = accountStore.activeAccount {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(CodexAccountDisplay.email(for: account))
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(CodexAccountDisplay.email(for: account))
-
-                    HStack(spacing: 6) {
-                        Text(account.displayName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        PlanBadge(plan: CodexAccountDisplay.plan(for: account, quotaPlan: quotaStore.snapshot.planType))
-
-                        Text("Current")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Not signed in")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Text("Add an account to track Codex quota")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            Text("CodexMeter")
+                .font(.headline)
 
             Spacer(minLength: 8)
 
@@ -129,59 +96,27 @@ struct StatusPanelView: View {
         .padding(.vertical, 12)
     }
 
-    private var quotaSection: some View {
-        QuotaSummaryCard(snapshot: quotaStore.snapshot) {
-            appCoordinator.refreshQuotaState()
-        }
-    }
-
-    private var switchSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(accountStore.activeAccount == nil ? "Accounts" : "Switch account")
-                    .font(.caption.weight(.semibold))
-
-                if !otherAccounts.isEmpty {
-                    Text("\(otherAccounts.count)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 8)
-
-                Text("5H")
-                    .frame(width: 38, alignment: .trailing)
-                Text("Week")
-                    .frame(width: 42, alignment: .trailing)
-
-                Button {
-                    appCoordinator.addAccountWithOAuth()
-                } label: {
-                    if appCoordinator.isLoggingIn {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 26, height: 26)
-                    } else {
-                        Image(systemName: "plus")
-                            .frame(width: 26, height: 26)
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(appCoordinator.isLoggingIn)
-                .help(appCoordinator.isLoggingIn ? "Signing in" : "Add Account")
-                .accessibilityLabel(appCoordinator.isLoggingIn ? "Signing in" : "Add Account")
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
-
-            if otherAccounts.isEmpty {
-                EmptyStateBlock(
-                    title: accountStore.accounts.isEmpty ? "No saved accounts" : "No other accounts",
-                    subtitle: accountStore.accounts.isEmpty
-                        ? "Add a Codex account to track quota."
-                        : "Add another account to enable switching."
+    private var accountSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let activeAccount = accountStore.activeAccount {
+                CurrentAccountRow(
+                    account: activeAccount,
+                    email: CodexAccountDisplay.email(for: activeAccount),
+                    plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType)
                 )
+
+                QuotaSummaryCard(snapshot: quotaStore.snapshot, onOpenDetails: onOpenSettings)
             } else {
+                EmptyStateBlock(
+                    title: "No saved accounts",
+                    subtitle: "Add a Codex account to track quota."
+                )
+                .padding(12)
+            }
+
+            if !otherAccounts.isEmpty {
+                Divider()
+
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(otherAccounts.enumerated()), id: \.element.id) { index, account in
@@ -206,32 +141,39 @@ struct StatusPanelView: View {
                     }
                 }
                 .frame(height: accountListHeight)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.secondary.opacity(0.10), lineWidth: 0.8)
-                )
             }
         }
-    }
-
-    @ViewBuilder
-    private var messageArea: some View {
-        if let error = appCoordinator.lastError, quotaStore.snapshot.lastError == nil {
-            InlineStatusLabel(title: error, systemImage: "xmark.octagon", color: .red)
-        } else if let message = appCoordinator.lastMessage {
-            InlineStatusLabel(title: message, systemImage: "checkmark.circle", color: .secondary)
-        }
+        .panelSectionSurface()
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Text(lastUpdatedText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        let status = footerStatus
 
-            Spacer()
+        return HStack(alignment: .center, spacing: 10) {
+            Image(systemName: status.systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(status.color)
+                .frame(width: 18, height: 18)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status.title)
+                    .font(.caption.weight(status.isEmphasized ? .semibold : .regular))
+                    .foregroundStyle(status.isEmphasized ? status.color : Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if let detail = status.detail {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .layoutPriority(1)
+            .help(status.helpText)
+
+            Spacer(minLength: 8)
 
             Button {
                 appCoordinator.refreshQuotaState()
@@ -246,35 +188,135 @@ struct StatusPanelView: View {
                             .frame(width: 14, height: 14)
                     }
 
-                    Text(isRefreshingAnyQuota ? "Refreshing" : "Refresh")
+                    Text(footerActionTitle)
                 }
-                .frame(minWidth: 82, alignment: .leading)
+                .frame(minWidth: 78)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             .disabled(isRefreshingAnyQuota)
             .help(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
+        .frame(minHeight: 54)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.22 : 0.42))
     }
 
     private var isRefreshingAnyQuota: Bool {
         appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas
     }
 
-    private var lastUpdatedText: String {
+    private var footerActionTitle: String {
+        if isRefreshingAnyQuota {
+            return "Refreshing"
+        }
+
+        if hasQuotaRefreshError {
+            return "Retry"
+        }
+
+        return "Refresh"
+    }
+
+    private var hasQuotaRefreshError: Bool {
+        quotaStore.snapshot.lastError != nil
+            || appCoordinator.lastError?.hasPrefix("Some accounts could not refresh") == true
+    }
+
+    private var footerStatus: PanelFooterStatus {
         let snapshot = quotaStore.snapshot
 
+        if isRefreshingAnyQuota {
+            let detail = snapshot.lastRefreshDate.map {
+                "Showing data from \($0.formatted(date: .omitted, time: .shortened)) while updating"
+            }
+            return PanelFooterStatus(
+                title: "Refreshing quotas",
+                detail: detail,
+                systemImage: "arrow.triangle.2.circlepath",
+                color: Color.accentColor,
+                isEmphasized: false,
+                helpText: "Refreshing quota data"
+            )
+        }
+
+        if let error = snapshot.lastError {
+            let detail = snapshot.lastRefreshDate.map {
+                "Successful at \($0.formatted(date: .omitted, time: .shortened))"
+            } ?? compactFooterText(error)
+            return PanelFooterStatus(
+                title: snapshot.hasSuccessfulData ? "Refresh failed · Showing last data" : "Could not load quota",
+                detail: detail,
+                systemImage: "exclamationmark.triangle.fill",
+                color: .orange,
+                isEmphasized: true,
+                helpText: error
+            )
+        }
+
+        if let error = appCoordinator.lastError {
+            let isAccountRefreshError = error.hasPrefix("Some accounts could not refresh")
+            return PanelFooterStatus(
+                title: isAccountRefreshError ? "Some accounts could not refresh" : "Action failed",
+                detail: compactFooterText(error),
+                systemImage: isAccountRefreshError ? "exclamationmark.triangle.fill" : "xmark.octagon.fill",
+                color: isAccountRefreshError ? .orange : .red,
+                isEmphasized: true,
+                helpText: error
+            )
+        }
+
+        if let message = appCoordinator.lastMessage {
+            let isInProgress = message == "Switching account..." || message == "Opening Codex login..."
+            return PanelFooterStatus(
+                title: compactFooterText(message),
+                detail: nil,
+                systemImage: isInProgress ? "clock.arrow.circlepath" : "checkmark.circle.fill",
+                color: isInProgress ? Color.accentColor : .green,
+                isEmphasized: false,
+                helpText: message
+            )
+        }
+
         if let latest = snapshot.lastRefreshDate {
-            let prefix = snapshot.isStale ? "Data from" : "Updated"
-            return "\(prefix) \(latest.formatted(date: .omitted, time: .shortened))"
+            return PanelFooterStatus(
+                title: "Updated \(latest.formatted(date: .omitted, time: .shortened))",
+                detail: nil,
+                systemImage: "clock",
+                color: .secondary,
+                isEmphasized: false,
+                helpText: "Last successful refresh: \(latest.formatted(date: .abbreviated, time: .standard))"
+            )
         }
 
         if let attempt = snapshot.lastAttemptDate {
-            return "Last attempt \(attempt.formatted(date: .omitted, time: .shortened))"
+            return PanelFooterStatus(
+                title: "Last attempt \(attempt.formatted(date: .omitted, time: .shortened))",
+                detail: nil,
+                systemImage: "clock",
+                color: .secondary,
+                isEmphasized: false,
+                helpText: "No successful quota refresh yet"
+            )
         }
 
-        return "Not updated"
+        return PanelFooterStatus(
+            title: "Not updated",
+            detail: nil,
+            systemImage: "clock",
+            color: .secondary,
+            isEmphasized: false,
+            helpText: "Quota data has not been refreshed"
+        )
+    }
+
+    private func compactFooterText(_ text: String, limit: Int = 110) -> String {
+        let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        guard firstLine.count > limit else {
+            return firstLine
+        }
+        return "\(firstLine.prefix(limit - 3))..."
     }
 
     private var otherAccounts: [CodexAccount] {
@@ -282,11 +324,13 @@ struct StatusPanelView: View {
             return accountStore.accounts
         }
 
-        return accountStore.accounts.filter { $0.id != activeID }
+        return accountStore.accounts
+            .filter { $0.id != activeID }
+            .sorted { $0.createdAt < $1.createdAt }
     }
 
     private var accountListHeight: CGFloat {
-        CGFloat(min(otherAccounts.count, 4)) * 56
+        CGFloat(min(otherAccounts.count, 3)) * 62
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -387,6 +431,15 @@ private enum AccountSwitchStatus: Equatable {
 
 }
 
+private struct PanelFooterStatus {
+    let title: String
+    let detail: String?
+    let systemImage: String
+    let color: Color
+    let isEmphasized: Bool
+    let helpText: String
+}
+
 private struct PlanBadge: View {
     let plan: CodexPlan
 
@@ -401,103 +454,138 @@ private struct PlanBadge: View {
     }
 }
 
-private struct QuotaSummaryCard: View {
-    let snapshot: CodexQuotaSnapshot
-    let onRetry: () -> Void
+private struct CurrentAccountRow: View {
+    let account: CodexAccount
+    let email: String
+    let plan: CodexPlan
 
     var body: some View {
-        VStack(spacing: 10) {
-            if snapshot.lastError != nil {
-                QuotaRefreshFailureBanner(snapshot: snapshot, onRetry: onRetry)
-            }
-
-            QuotaSummaryRow(meter: snapshot.displayMeter(snapshot.fiveHourMeter))
-            QuotaSummaryRow(meter: snapshot.displayMeter(snapshot.weeklyMeter))
-
-            Divider()
-
-            QuotaResetSummary(snapshot: snapshot.displayResetCredits())
-        }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.secondary.opacity(0.10), lineWidth: 0.8)
-        )
-    }
-}
-
-private struct QuotaRefreshFailureBanner: View {
-    let snapshot: CodexQuotaSnapshot
-    let onRetry: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(snapshot.hasSuccessfulData ? "Refresh failed · Showing last data" : "Could not load quota")
-                    .font(.caption.weight(.semibold))
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(email)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(email)
 
-                if let latest = snapshot.lastRefreshDate {
-                    Text("Successful at \(latest.formatted(date: .omitted, time: .shortened))")
+                HStack(spacing: 6) {
+                    Text(account.displayName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    PlanBadge(plan: plan)
                 }
             }
+            .layoutPriority(1)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
-            Button(action: onRetry) {
-                Image(systemName: "arrow.clockwise")
-                    .frame(width: 26, height: 26)
-            }
-            .buttonStyle(.borderless)
-            .help("Retry refresh")
-            .accessibilityLabel("Retry refresh")
+            Text("Current")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .help(snapshot.lastError ?? "Refresh failed")
+        .padding(.horizontal, 16)
+        .frame(height: 62)
+        .background(Color.accentColor.opacity(0.055))
     }
 }
 
-private struct QuotaSummaryRow: View {
+private struct PanelSectionSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.8)
+            }
+    }
+}
+
+private extension View {
+    func panelSectionSurface() -> some View {
+        modifier(PanelSectionSurface())
+    }
+}
+
+private struct QuotaSummaryCard: View {
+    let snapshot: CodexQuotaSnapshot
+    let onOpenDetails: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Text("Usage remaining")
+                    .font(.subheadline.weight(.semibold))
+
+                Spacer()
+            }
+            .padding(.bottom, 12)
+
+            HStack(spacing: 12) {
+                QuotaUsageRing(meter: snapshot.displayMeter(snapshot.fiveHourMeter))
+                QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
+            }
+
+            Divider()
+                .padding(.vertical, 12)
+
+            Button(action: onOpenDetails) {
+                QuotaResetSummary(snapshot: snapshot.displayResetCredits())
+            }
+            .buttonStyle(.plain)
+            .help("Open reset credit details in Settings")
+        }
+        .padding(12)
+    }
+}
+
+private struct QuotaUsageRing: View {
     let meter: CodexQuotaMeterSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(meter.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: 54, alignment: .leading)
+        HStack(spacing: 9) {
+            ZStack {
+                Circle()
+                    .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
 
-                Text(valueText)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-
-                if meter.remainingPercent != nil {
-                    Text("left")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let remainingPercent = meter.remainingPercent {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0, min(100, remainingPercent))) / 100)
+                        .stroke(
+                            ringColor,
+                            style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
                 }
 
-                Spacer(minLength: 8)
+                Text(valueText)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(valueColor)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .frame(width: 50, height: 50)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(meter.title == "5H" ? "5h" : meter.title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
 
                 Text(resetText)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
                     .lineLimit(1)
             }
 
-            ProgressBar(percent: meter.remainingPercent)
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(helpText)
@@ -516,7 +604,39 @@ private struct QuotaSummaryRow: View {
             return meter.remainingPercent == nil ? meter.statusText : "Reset pending"
         }
 
-        return "Resets in \(RelativeTimeFormatter.shortDuration(until: resetDate))"
+        return "Resets \(QuotaResetDateText.compact(resetDate))"
+    }
+
+    private var valueColor: Color {
+        guard let percent = meter.remainingPercent else {
+            return .secondary
+        }
+
+        if percent < 20 {
+            return .red
+        }
+
+        if percent < 50 {
+            return .orange
+        }
+
+        return .secondary
+    }
+
+    private var ringColor: Color {
+        guard let percent = meter.remainingPercent else {
+            return .secondary
+        }
+
+        if percent < 20 {
+            return .red
+        }
+
+        if percent < 50 {
+            return .orange
+        }
+
+        return .green
     }
 
     private var helpText: String {
@@ -531,7 +651,7 @@ private struct QuotaSummaryRow: View {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
             return "--"
-        case "Unavailable", "Not supported":
+        case "Unavailable", "Not available", "Not supported":
             return "N/A"
         default:
             return text
@@ -543,78 +663,46 @@ private struct QuotaResetSummary: View {
     let snapshot: CodexResetCreditsSnapshot
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("Reset credits")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 8) {
+            Text(valueText)
+                .font(.subheadline)
+                .lineLimit(1)
 
             Spacer(minLength: 8)
 
-            Text(valueText)
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-
             if let expiryText {
-                Text("· \(expiryText)")
+                Text(expiryText)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
     }
 
     private var valueText: String {
-        snapshot.availableCount.map(String.init) ?? snapshot.statusText
+        guard let count = snapshot.availableCount else {
+            return snapshot.statusText
+        }
+
+        return "\(count) reset\(count == 1 ? "" : "s") available"
     }
 
     private var expiryText: String? {
-        snapshot.nextExpiryDate.map { "Expires in \(RelativeTimeFormatter.shortDuration(until: $0))" }
+        snapshot.nextExpiryDate.map { "Next \(QuotaResetDateText.compact($0))" }
     }
 }
 
-private enum QuotaTone {
-    static func color(for percent: Int?) -> Color {
-        guard let percent else {
-            return Color.secondary.opacity(0.28)
+private enum QuotaResetDateText {
+    static func compact(_ date: Date, now: Date = Date()) -> String {
+        if Calendar.current.isDate(date, inSameDayAs: now) {
+            return date.formatted(date: .omitted, time: .shortened)
         }
 
-        if percent >= 50 {
-            return .green
-        }
-
-        if percent >= 20 {
-            return .orange
-        }
-
-        return .red
-    }
-}
-
-private struct ProgressBar: View {
-    let percent: Int?
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.14))
-                Capsule()
-                    .fill(color)
-                    .frame(width: fillWidth(in: proxy.size.width))
-            }
-        }
-        .frame(height: 6)
-    }
-
-    private var color: Color {
-        QuotaTone.color(for: percent)
-    }
-
-    private func fillWidth(in width: CGFloat) -> CGFloat {
-        guard let percent else {
-            return max(4, width * 0.08)
-        }
-        return max(4, width * CGFloat(max(0, min(100, percent))) / 100)
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 }
 
@@ -628,33 +716,16 @@ private struct SwitchAccountRow: View {
     let isInteractionDisabled: Bool
     let onSwitch: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        if status.isSwitchable {
-            Button(action: onSwitch) {
-                rowContent
-            }
-            .buttonStyle(.plain)
-            .disabled(isInteractionDisabled)
+        rowContent
             .help(helpText)
-        } else {
-            rowContent
-                .help(helpText)
-        }
     }
 
     private var rowContent: some View {
         HStack(spacing: 8) {
-            Group {
-                if isSwitching {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Image(systemName: status.symbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(status.color)
-                }
-            }
+            Image(systemName: status.symbolName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(status.color)
             .frame(width: 18, height: 18)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -678,17 +749,51 @@ private struct SwitchAccountRow: View {
 
             Spacer(minLength: 6)
 
-            AccountQuotaValue(snapshot: quota, meter: quota.fiveHourMeter, width: 38)
-            AccountQuotaValue(snapshot: quota, meter: quota.weeklyMeter, width: 42)
+            HStack(spacing: 4) {
+                AccountQuotaBadge(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
+                AccountQuotaBadge(label: "W", snapshot: quota, meter: quota.weeklyMeter)
+            }
 
-            Image(systemName: status.isSwitchable ? "chevron.right" : "exclamationmark.circle")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .frame(width: 26, height: 26)
+            Button(action: onSwitch) {
+                if isSwitching {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 40)
+                } else {
+                    Text(actionTitle)
+                        .frame(width: 40)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(isInteractionDisabled || !status.isSwitchable)
+            .help(switchActionHelp)
         }
         .padding(.horizontal, 10)
-        .frame(height: 55)
+        .frame(height: 61)
         .contentShape(Rectangle())
+    }
+
+    private var actionTitle: String {
+        switch status {
+        case .refreshFailed:
+            return "Retry"
+        default:
+            return "Use"
+        }
+    }
+
+    private var switchActionHelp: String {
+        switch status {
+        case .needsSignIn:
+            return "Sign in again before using this account"
+        case .unknown:
+            return "This account cannot be switched"
+        case .refreshFailed:
+            return "Retry switching to this account"
+        default:
+            return "Switch to \(email)"
+        }
     }
 
     private var secondaryText: String {
@@ -728,18 +833,25 @@ private struct SwitchAccountRow: View {
     }
 }
 
-private struct AccountQuotaValue: View {
+private struct AccountQuotaBadge: View {
+    let label: String
     let snapshot: CodexQuotaSnapshot
     let meter: CodexQuotaMeterSnapshot
-    let width: CGFloat
 
     var body: some View {
-        Text(valueText)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(textColor)
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(width: width, alignment: .trailing)
+        HStack(spacing: 3) {
+            Text(label)
+                .foregroundStyle(.secondary)
+
+            Text(valueText)
+                .foregroundStyle(textColor)
+                .monospacedDigit()
+        }
+        .font(.caption2.weight(.semibold))
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.08), in: Capsule())
         .help(helpText)
     }
 
@@ -781,27 +893,11 @@ private struct AccountQuotaValue: View {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
             return "--"
-        case "Unavailable", "Not supported":
+        case "Unavailable", "Not available", "Not supported":
             return "N/A"
         default:
             return text
         }
-    }
-}
-
-private struct InlineStatusLabel: View {
-    let title: String
-    let systemImage: String
-    var color: Color = .secondary
-
-    var body: some View {
-        SwiftUI.Label(title, systemImage: systemImage)
-            .font(.caption)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(title)
     }
 }
 

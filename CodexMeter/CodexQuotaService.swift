@@ -2,7 +2,7 @@ import Foundation
 
 struct CodexRemoteQuotaSnapshot: Equatable {
     var planType: String?
-    var fiveHour: CodexRemoteRateWindow
+    var fiveHour: CodexRemoteRateWindow?
     var weekly: CodexRemoteRateWindow?
 }
 
@@ -18,6 +18,7 @@ struct CodexRemoteRateWindow: Equatable {
 struct CodexRemoteResetCreditsSnapshot: Equatable {
     var availableCount: Int
     var nextExpiryDate: Date?
+    var expiryDates: [Date]
 }
 
 enum CodexQuotaServiceError: LocalizedError {
@@ -118,10 +119,23 @@ struct CodexQuotaService {
 private extension CodexRemoteQuotaSnapshot {
     static func decode(from data: Data) throws -> CodexRemoteQuotaSnapshot {
         let response = try JSONDecoder().decode(QuotaResponse.self, from: data)
+        let primaryWindow = response.rateLimit.primaryWindow
+        let secondaryWindow = response.rateLimit.secondaryWindow
+        let windows = [primaryWindow, secondaryWindow].compactMap { $0 }
+
+        var fiveHourWindow = windows.first { $0.limitWindowSeconds == 18_000 }
+        var weeklyWindow = windows.first { $0.limitWindowSeconds == 604_800 }
+
+        // Preserve compatibility with older payloads that did not include a window duration.
+        if windows.allSatisfy({ $0.limitWindowSeconds == nil }) {
+            fiveHourWindow = primaryWindow
+            weeklyWindow = secondaryWindow
+        }
+
         return CodexRemoteQuotaSnapshot(
             planType: response.planType,
-            fiveHour: response.rateLimit.primaryWindow.remoteWindow,
-            weekly: response.rateLimit.secondaryWindow?.remoteWindow
+            fiveHour: fiveHourWindow?.remoteWindow,
+            weekly: weeklyWindow?.remoteWindow
         )
     }
 }
@@ -130,11 +144,12 @@ private extension CodexRemoteResetCreditsSnapshot {
     static func decode(from data: Data, now: Date = Date()) throws -> CodexRemoteResetCreditsSnapshot {
         let response = try JSONDecoder().decode(ResetCreditsResponse.self, from: data)
         let available = response.credits.filter { ($0.status ?? "available") == "available" }
-        let nextExpiry = available.compactMap(\.expiresAt).filter { $0 > now }.min()
+        let expiryDates = available.compactMap(\.expiresAt).filter { $0 > now }.sorted()
 
         return CodexRemoteResetCreditsSnapshot(
             availableCount: response.availableCount ?? available.count,
-            nextExpiryDate: nextExpiry
+            nextExpiryDate: expiryDates.first,
+            expiryDates: expiryDates
         )
     }
 }
@@ -160,10 +175,12 @@ private struct RateLimitResponse: Decodable {
 }
 
 private struct WindowResponse: Decodable {
+    var limitWindowSeconds: Int?
     var usedPercent: Int
     var resetAt: Int
 
     enum CodingKeys: String, CodingKey {
+        case limitWindowSeconds = "limit_window_seconds"
         case usedPercent = "used_percent"
         case resetAt = "reset_at"
     }

@@ -174,6 +174,7 @@ struct CodexQuotaSnapshot: Equatable {
         return CodexResetCreditsSnapshot(
             availableCount: nil,
             nextExpiryDate: nil,
+            expiryDates: [],
             statusText: resetCredits.availableCount.map { "Last known: \($0)" } ?? "Awaiting update"
         )
     }
@@ -203,6 +204,15 @@ struct CodexQuotaMeterSnapshot: Equatable {
         )
     }
 
+    static func unavailable(title: String) -> CodexQuotaMeterSnapshot {
+        CodexQuotaMeterSnapshot(
+            title: title,
+            remainingPercent: nil,
+            resetDate: nil,
+            statusText: "Not available"
+        )
+    }
+
     static func unsupported(title: String) -> CodexQuotaMeterSnapshot {
         CodexQuotaMeterSnapshot(
             title: title,
@@ -216,23 +226,27 @@ struct CodexQuotaMeterSnapshot: Equatable {
 struct CodexResetCreditsSnapshot: Equatable {
     var availableCount: Int?
     var nextExpiryDate: Date?
+    var expiryDates: [Date]
     var statusText: String
 
     static let signedOut = CodexResetCreditsSnapshot(
         availableCount: nil,
         nextExpiryDate: nil,
+        expiryDates: [],
         statusText: "Sign in to load"
     )
 
     static let pending = CodexResetCreditsSnapshot(
         availableCount: nil,
         nextExpiryDate: nil,
+        expiryDates: [],
         statusText: "Not loaded"
     )
 
     static let unsupported = CodexResetCreditsSnapshot(
         availableCount: nil,
         nextExpiryDate: nil,
+        expiryDates: [],
         statusText: "Not supported"
     )
 }
@@ -307,12 +321,20 @@ final class CodexQuotaStore: ObservableObject {
         quota: CodexRemoteQuotaSnapshot?,
         resetCredits remoteResetCredits: CodexRemoteResetCreditsSnapshot?
     ) -> CodexQuotaSnapshot {
-        let fiveHourMeter = quota?.fiveHour.panelMeter(title: "5H") ?? .pending(title: "5H")
-        let weeklyMeter = quota?.weekly?.panelMeter(title: "Weekly") ?? .pending(title: "Weekly")
+        let fiveHourMeter: CodexQuotaMeterSnapshot
+        let weeklyMeter: CodexQuotaMeterSnapshot
+        if let quota {
+            fiveHourMeter = quota.fiveHour?.panelMeter(title: "5H") ?? .unavailable(title: "5H")
+            weeklyMeter = quota.weekly?.panelMeter(title: "Weekly") ?? .unavailable(title: "Weekly")
+        } else {
+            fiveHourMeter = .pending(title: "5H")
+            weeklyMeter = .pending(title: "Weekly")
+        }
         let resetCredits = remoteResetCredits.map {
             CodexResetCreditsSnapshot(
                 availableCount: $0.availableCount,
                 nextExpiryDate: $0.nextExpiryDate,
+                expiryDates: $0.expiryDates,
                 statusText: "\($0.availableCount) available"
             )
         } ?? .pending
@@ -366,6 +388,7 @@ final class CodexQuotaStore: ObservableObject {
             resetCredits: CodexResetCreditsSnapshot(
                 availableCount: nil,
                 nextExpiryDate: nil,
+                expiryDates: [],
                 statusText: statusText
             ),
             planType: nil,

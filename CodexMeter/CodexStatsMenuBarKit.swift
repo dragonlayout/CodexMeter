@@ -2255,7 +2255,7 @@ struct CodexStatsWidgetData: Equatable {
             return "Sign in"
         case "Not loaded":
             return "--"
-        case "Unavailable", "Not supported":
+        case "Unavailable", "Not available", "Not supported":
             return "N/A"
         default:
             return text

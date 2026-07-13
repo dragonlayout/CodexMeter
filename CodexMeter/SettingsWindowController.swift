@@ -10,6 +10,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         static let toolbar = "codexmeter-settings-toolbar"
         static let sidebarSeparator = NSToolbarItem.Identifier("codexmeter-settings-sidebar-separator")
         static let toggleButton = NSToolbarItem.Identifier("toggleButton")
+        static let refreshQuotasButton = NSToolbarItem.Identifier("refreshQuotasButton")
+        static let addAccountButton = NSToolbarItem.Identifier("addAccountButton")
     }
 
     private let appCoordinator: AppCoordinator
@@ -17,9 +19,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private var window: NSWindow?
     private weak var splitViewController: SettingsSplitViewController?
     private var toggleButton: NSControl?
+    private var refreshQuotasItem: NSToolbarItem?
+    private var addAccountItem: NSToolbarItem?
     private var activeModuleID: MenuBarDisplayModuleID?
     private var pageTitleObservation: AnyCancellable?
     private var displayConfigurationObservation: AnyCancellable?
+    private var accountActionStateObservation: AnyCancellable?
+    private var refreshConfigurationObservation: AnyCancellable?
 
     init(appCoordinator: AppCoordinator) {
         self.appCoordinator = appCoordinator
@@ -28,6 +34,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         pageTitleObservation = viewState.$selectedDestination.sink { [weak self] destination in
             Task { @MainActor [weak self] in
                 self?.updateWindowTitle(destination.title)
+                self?.updateToolbarItems(for: destination)
                 self?.updateModuleToggle(for: destination)
             }
         }
@@ -35,6 +42,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         displayConfigurationObservation = appCoordinator.menuBarDisplayStore.$configuration.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncModuleToggleState()
+            }
+        }
+
+        accountActionStateObservation = Publishers.CombineLatest3(
+            appCoordinator.$isLoggingIn,
+            appCoordinator.$isRefreshingQuota,
+            appCoordinator.$isRefreshingAccountQuotas
+        )
+        .sink { [weak self] _, _, _ in
+            Task { @MainActor [weak self] in
+                self?.updateAccountActionButtons()
+            }
+        }
+
+        refreshConfigurationObservation = appCoordinator.quotaRefreshSettingsStore.$configuration.sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateAccountActionButtons()
             }
         }
     }
@@ -83,11 +107,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [
+        var identifiers: [NSToolbarItem.Identifier] = [
             ToolbarID.sidebarSeparator,
-            .flexibleSpace,
-            ToolbarID.toggleButton
+            .flexibleSpace
         ]
+
+        identifiers.append(contentsOf: toolbarItemIdentifiers(for: viewState.selectedDestination))
+        return identifiers
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -118,6 +144,38 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
 
             updateModuleToggle(for: viewState.selectedDestination)
 
+            return toolbarItem
+
+        case ToolbarID.refreshQuotasButton:
+            let toolbarItem = NSToolbarItem(itemIdentifier: itemIdentifier)
+            toolbarItem.label = localizedString("Refresh quotas")
+            toolbarItem.paletteLabel = localizedString("Refresh quotas")
+            toolbarItem.toolTip = localizedString("Refresh quotas")
+            toolbarItem.image = NSImage(
+                systemSymbolName: "arrow.clockwise",
+                accessibilityDescription: localizedString("Refresh quotas")
+            )
+            toolbarItem.target = self
+            toolbarItem.action = #selector(refreshQuotas)
+            toolbarItem.isBordered = true
+            refreshQuotasItem = toolbarItem
+            updateAccountActionButtons()
+            return toolbarItem
+
+        case ToolbarID.addAccountButton:
+            let toolbarItem = NSToolbarItem(itemIdentifier: itemIdentifier)
+            toolbarItem.label = localizedString("Add account")
+            toolbarItem.paletteLabel = localizedString("Add account")
+            toolbarItem.toolTip = localizedString("Add account")
+            toolbarItem.image = NSImage(
+                systemSymbolName: "plus",
+                accessibilityDescription: localizedString("Add account")
+            )
+            toolbarItem.target = self
+            toolbarItem.action = #selector(addAccount)
+            toolbarItem.isBordered = true
+            addAccountItem = toolbarItem
+            updateAccountActionButtons()
             return toolbarItem
 
         default:
@@ -170,15 +228,60 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         window?.toolbar?.validateVisibleItems()
     }
 
+    private func toolbarItemIdentifiers(for destination: SettingsDestination) -> [NSToolbarItem.Identifier] {
+        switch destination {
+        case .accounts:
+            return [ToolbarID.refreshQuotasButton, ToolbarID.addAccountButton]
+        case .module:
+            return [ToolbarID.toggleButton]
+        case .general:
+            return []
+        }
+    }
+
+    private func updateToolbarItems(for destination: SettingsDestination) {
+        guard let toolbar = window?.toolbar else {
+            return
+        }
+
+        let dynamicIdentifiers: Set<NSToolbarItem.Identifier> = [
+            ToolbarID.toggleButton,
+            ToolbarID.refreshQuotasButton,
+            ToolbarID.addAccountButton
+        ]
+
+        for index in toolbar.items.indices.reversed()
+        where dynamicIdentifiers.contains(toolbar.items[index].itemIdentifier) {
+            toolbar.removeItem(at: index)
+        }
+
+        for identifier in toolbarItemIdentifiers(for: destination) {
+            toolbar.insertItem(withItemIdentifier: identifier, at: toolbar.items.count)
+        }
+
+        updateAccountActionButtons()
+    }
+
     private func updateModuleToggle(for destination: SettingsDestination) {
         if case let .module(moduleID) = destination {
             activeModuleID = moduleID
-            toggleButton?.isHidden = false
             syncModuleToggleState()
         } else {
             activeModuleID = nil
-            toggleButton?.isHidden = true
         }
+    }
+
+    private func updateAccountActionButtons() {
+        let isRefreshing = appCoordinator.isRefreshingQuota || appCoordinator.isRefreshingAccountQuotas
+        refreshQuotasItem?.isEnabled = !isRefreshing
+        refreshQuotasItem?.toolTip = isRefreshing
+            ? localizedString("Refreshing quotas")
+            : appCoordinator.quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle
+
+        addAccountItem?.isEnabled = !appCoordinator.isLoggingIn
+        addAccountItem?.toolTip = appCoordinator.isLoggingIn
+            ? localizedString("Signing in")
+            : localizedString("Add account")
     }
 
     private func syncModuleToggleState() {
@@ -196,6 +299,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
 
         appCoordinator.menuBarDisplayStore.setModule(activeModuleID, enabled: controlState(sender))
+    }
+
+    @objc private func refreshQuotas() {
+        appCoordinator.refreshQuotaState()
+    }
+
+    @objc private func addAccount() {
+        appCoordinator.addAccountWithOAuth()
     }
 }
 

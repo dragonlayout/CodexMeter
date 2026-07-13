@@ -130,10 +130,6 @@ final class MenuBarController: NSObject {
         appCoordinator.addAccountWithOAuth()
     }
 
-    @objc private func importCurrentAuth() {
-        appCoordinator.importCurrentCodexAuth()
-    }
-
     @objc private func refresh() {
         appCoordinator.refreshQuotaState()
     }
@@ -156,10 +152,6 @@ final class MenuBarController: NSObject {
         let addItem = NSMenuItem(title: "Add Account...", action: #selector(addAccount), keyEquivalent: "")
         addItem.target = self
         menu.addItem(addItem)
-
-        let importItem = NSMenuItem(title: "Import Current auth.json", action: #selector(importCurrentAuth), keyEquivalent: "")
-        importItem.target = self
-        menu.addItem(importItem)
 
         let refreshTitle = appCoordinator.quotaRefreshSettingsStore.configuration.manualScope.refreshMenuTitle
         let refreshItem = NSMenuItem(title: refreshTitle, action: #selector(refresh), keyEquivalent: "r")

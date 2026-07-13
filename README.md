@@ -10,7 +10,6 @@ It reads from and writes to your local `~/.codex/auth.json`, making it useful fo
 
 - Shows Codex quota information in the menu bar, including 5H quota, weekly quota, and reset credits.
 - Adds accounts through the ChatGPT OAuth login flow.
-- Imports the current `~/.codex/auth.json` and saves it as a switchable account.
 - Supports saved account lists, account switching, token refresh, and quota refresh across all accounts.
 - Automatically backs up the current `auth.json` before switching accounts.
 - Supports launch at login, menu bar display items, separators, and quota component display settings.
@@ -52,10 +51,9 @@ The current Xcode project is configured with a macOS 26.5 deployment target. If 
 ## Usage
 
 - Click the menu bar icon to open the status panel and view the current account, quota status, and account switching list.
-- Right-click the menu bar icon to open the shortcut menu for adding accounts, importing the current auth file, refreshing, opening settings, or quitting.
+- Right-click the menu bar icon to open the shortcut menu for adding accounts, refreshing, opening settings, or quitting.
 - Open `Settings...` to configure launch behavior, accounts, local storage, privacy information, and menu bar display.
 - Use `Add Account` to open the ChatGPT login flow in your browser and save the account after login.
-- Use `Import auth.json` to import the current `~/.codex/auth.json`.
 - Use `Switch` to write the selected account to `~/.codex/auth.json`. Restart any running Codex clients after switching.
 
 ## Local Data

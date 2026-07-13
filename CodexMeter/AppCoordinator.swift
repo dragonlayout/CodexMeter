@@ -187,22 +187,6 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    func importCurrentCodexAuth() {
-        do {
-            let auth = try authWriter.readCurrentAuth()
-            let account = try accountStore.addAccount(auth: auth, preferredLabel: "Imported")
-            try accountStore.markActive(account.id)
-            clearTokenRefreshFailure(for: account.id)
-            lastMessage = "Imported \(account.displayName)."
-            lastError = nil
-        } catch {
-            lastError = error.localizedDescription
-            lastMessage = nil
-        }
-
-        refreshLocalState()
-    }
-
     func switchToAccount(_ account: CodexAccount) {
         guard !isSwitching else {
             return

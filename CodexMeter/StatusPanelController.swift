@@ -8,6 +8,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
 
     private let appCoordinator: AppCoordinator
     private let onOpenSettings: () -> Void
+    private let onOpenAccountResetDetails: () -> Void
     private let onQuit: () -> Void
     private let screenPadding: CGFloat = 8
     private var panel: CodexMeterPanel?
@@ -23,10 +24,12 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
     init(
         appCoordinator: AppCoordinator,
         onOpenSettings: @escaping () -> Void,
+        onOpenAccountResetDetails: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.appCoordinator = appCoordinator
         self.onOpenSettings = onOpenSettings
+        self.onOpenAccountResetDetails = onOpenAccountResetDetails
         self.onQuit = onQuit
         super.init()
         observePreferredSize()
@@ -111,6 +114,10 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
             onOpenSettings: { [weak self] in
                 self?.close(reason: "openSettings")
                 self?.onOpenSettings()
+            },
+            onOpenAccountResetDetails: { [weak self] in
+                self?.close(reason: "openAccountResetDetails")
+                self?.onOpenAccountResetDetails()
             },
             onQuit: onQuit
         )

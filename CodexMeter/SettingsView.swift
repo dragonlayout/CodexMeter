@@ -48,6 +48,17 @@ enum SettingsDestination: Hashable, Identifiable {
 @MainActor
 final class SettingsViewState: ObservableObject {
     @Published var selectedDestination: SettingsDestination = .general
+    @Published var accountResetDetailsRequest: AccountResetDetailsRequest?
+
+    func requestAccountResetDetails(accountID: String?) {
+        selectedDestination = .accounts
+        accountResetDetailsRequest = AccountResetDetailsRequest(accountID: accountID)
+    }
+}
+
+struct AccountResetDetailsRequest: Identifiable, Equatable {
+    let id = UUID()
+    let accountID: String?
 }
 
 struct SettingsSidebarPane: View {
@@ -147,7 +158,7 @@ struct SettingsDetailPane: View {
         case .general:
             GeneralSettingsView(appCoordinator: appCoordinator)
         case .accounts:
-            AccountsSettingsView(appCoordinator: appCoordinator)
+            AccountsSettingsView(appCoordinator: appCoordinator, viewState: viewState)
         }
     }
 }
@@ -483,10 +494,13 @@ private struct AccountsSettingsView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
     @ObservedObject private var quotaStore: CodexQuotaStore
+    @ObservedObject private var viewState: SettingsViewState
     @State private var expandedAccountIDs: Set<String> = []
+    @State private var expandedResetCreditsAccountIDs: Set<String> = []
 
-    init(appCoordinator: AppCoordinator) {
+    init(appCoordinator: AppCoordinator, viewState: SettingsViewState) {
         self.appCoordinator = appCoordinator
+        self.viewState = viewState
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
     }
@@ -517,7 +531,9 @@ private struct AccountsSettingsView: View {
                                     tokenFailure: appCoordinator.tokenRefreshFailure(for: account.id),
                                     needsSignIn: appCoordinator.accountNeedsSignIn(for: account.id),
                                     isExpanded: expandedAccountIDs.contains(account.id),
+                                    isResetCreditsExpanded: expandedResetCreditsAccountIDs.contains(account.id),
                                     onToggleDetails: { toggleDetails(for: account.id) },
+                                    onToggleResetCredits: { toggleResetCredits(for: account.id) },
                                     onUse: { appCoordinator.switchToAccount(account) },
                                     onRemove: { appCoordinator.removeAccount(account) }
                                 )
@@ -543,6 +559,9 @@ private struct AccountsSettingsView: View {
                 await Task.yield()
                 appCoordinator.refreshLocalState()
             }
+        }
+        .onReceive(viewState.$accountResetDetailsRequest.compactMap { $0 }) { request in
+            openResetDetails(request)
         }
     }
 
@@ -623,6 +642,34 @@ private struct AccountsSettingsView: View {
             }
         }
     }
+
+    private func toggleResetCredits(for accountID: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if expandedResetCreditsAccountIDs.contains(accountID) {
+                expandedResetCreditsAccountIDs.remove(accountID)
+            } else {
+                expandedResetCreditsAccountIDs.insert(accountID)
+            }
+        }
+    }
+
+    private func openResetDetails(_ request: AccountResetDetailsRequest) {
+        guard let accountID = request.accountID ?? accountStore.document.activeAccountId else {
+            return
+        }
+
+        withAnimation(.easeInOut(duration: 0.18)) {
+            expandedAccountIDs.insert(accountID)
+            expandedResetCreditsAccountIDs.insert(accountID)
+        }
+
+        Task { @MainActor in
+            await Task.yield()
+            if viewState.accountResetDetailsRequest?.id == request.id {
+                viewState.accountResetDetailsRequest = nil
+            }
+        }
+    }
 }
 
 private struct AccountSettingsRow: View {
@@ -638,7 +685,9 @@ private struct AccountSettingsRow: View {
     let tokenFailure: String?
     let needsSignIn: Bool
     let isExpanded: Bool
+    let isResetCreditsExpanded: Bool
     let onToggleDetails: () -> Void
+    let onToggleResetCredits: () -> Void
     let onUse: () -> Void
     let onRemove: () -> Void
 
@@ -757,7 +806,11 @@ private struct AccountSettingsRow: View {
     private var detailBlock: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsUsageLimitsCard(snapshot: quota)
-            SettingsResetCreditsCard(snapshot: quota.displayResetCredits())
+            SettingsResetCreditsCard(
+                snapshot: quota.displayResetCredits(),
+                isExpanded: isResetCreditsExpanded,
+                onToggle: onToggleResetCredits
+            )
 
             LazyVGrid(
                 columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
@@ -1065,14 +1118,14 @@ private struct SettingsUsageLimitProgressBar: View {
 
 private struct SettingsResetCreditsCard: View {
     let snapshot: CodexResetCreditsSnapshot
-
-    @State private var isExpanded = false
+    let isExpanded: Bool
+    let onToggle: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
+                    onToggle()
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -1180,7 +1233,7 @@ private enum SettingsQuotaDateText {
             return date.formatted(date: .omitted, time: .shortened)
         }
 
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }
 

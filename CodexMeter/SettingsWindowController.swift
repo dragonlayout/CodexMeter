@@ -96,6 +96,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         bringToFront(newWindow)
     }
 
+    func showActiveAccountResetDetails() {
+        viewState.requestAccountResetDetails(accountID: appCoordinator.accountStore.document.activeAccountId)
+        show()
+    }
+
     func hide() {
         window?.close()
         window = nil

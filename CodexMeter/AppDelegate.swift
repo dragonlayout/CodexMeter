@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenSettings: { [weak settingsWindowController] in
                 settingsWindowController?.show()
             },
+            onOpenAccountResetDetails: { [weak settingsWindowController] in
+                settingsWindowController?.showActiveAccountResetDetails()
+            },
             onQuit: {
                 NSApp.terminate(nil)
             }

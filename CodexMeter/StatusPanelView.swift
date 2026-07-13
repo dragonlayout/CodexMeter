@@ -5,8 +5,8 @@ struct StatusPanelView: View {
     static let outerCornerRadius: CGFloat = 14
 
     static func preferredSize(accountCount: Int) -> NSSize {
-        let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 3))
-        let height = min(560, max(420, 350 + visibleOtherAccountCount * 62))
+        let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 2))
+        let height = min(560, max(420, 350 + visibleOtherAccountCount * 82))
         return NSSize(width: preferredWidth, height: height)
     }
 
@@ -18,14 +18,17 @@ struct StatusPanelView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let onOpenSettings: () -> Void
+    private let onOpenAccountResetDetails: () -> Void
 
     init(
         appCoordinator: AppCoordinator,
         onOpenSettings: @escaping () -> Void,
+        onOpenAccountResetDetails: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.appCoordinator = appCoordinator
         self.onOpenSettings = onOpenSettings
+        self.onOpenAccountResetDetails = onOpenAccountResetDetails
         _ = onQuit
         _accountStore = ObservedObject(wrappedValue: appCoordinator.accountStore)
         _quotaStore = ObservedObject(wrappedValue: appCoordinator.quotaStore)
@@ -105,7 +108,7 @@ struct StatusPanelView: View {
                     plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType)
                 )
 
-                QuotaSummaryCard(snapshot: quotaStore.snapshot, onOpenDetails: onOpenSettings)
+                QuotaSummaryCard(snapshot: quotaStore.snapshot, onOpenDetails: onOpenAccountResetDetails)
             } else {
                 EmptyStateBlock(
                     title: "No saved accounts",
@@ -330,7 +333,7 @@ struct StatusPanelView: View {
     }
 
     private var accountListHeight: CGFloat {
-        CGFloat(min(otherAccounts.count, 3)) * 62
+        CGFloat(min(otherAccounts.count, 2)) * 82
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -533,14 +536,12 @@ private struct QuotaSummaryCard: View {
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
             }
 
-            Divider()
-                .padding(.vertical, 12)
-
             Button(action: onOpenDetails) {
                 QuotaResetSummary(snapshot: snapshot.displayResetCredits())
             }
             .buttonStyle(.plain)
             .help("Open reset credit details in Settings")
+            .padding(.top, 16)
         }
         .padding(12)
     }
@@ -702,7 +703,7 @@ private enum QuotaResetDateText {
             return date.formatted(date: .omitted, time: .shortened)
         }
 
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }
 
@@ -744,15 +745,15 @@ private struct SwitchAccountRow: View {
                     .foregroundStyle(secondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
+
+                HStack(spacing: 5) {
+                    AccountQuotaBadge(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
+                    AccountQuotaBadge(label: "W", snapshot: quota, meter: quota.weeklyMeter)
+                }
             }
             .layoutPriority(1)
 
             Spacer(minLength: 6)
-
-            HStack(spacing: 4) {
-                AccountQuotaBadge(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
-                AccountQuotaBadge(label: "W", snapshot: quota, meter: quota.weeklyMeter)
-            }
 
             Button(action: onSwitch) {
                 if isSwitching {
@@ -770,7 +771,7 @@ private struct SwitchAccountRow: View {
             .help(switchActionHelp)
         }
         .padding(.horizontal, 10)
-        .frame(height: 61)
+        .frame(height: 81)
         .contentShape(Rectangle())
     }
 
@@ -839,19 +840,28 @@ private struct AccountQuotaBadge: View {
     let meter: CodexQuotaMeterSnapshot
 
     var body: some View {
-        HStack(spacing: 3) {
-            Text(label)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 3) {
+                Text(label)
+                    .foregroundStyle(.secondary)
 
-            Text(valueText)
-                .foregroundStyle(textColor)
-                .monospacedDigit()
+                Text(valueText)
+                    .foregroundStyle(textColor)
+                    .monospacedDigit()
+            }
+
+            if let resetText {
+                Text(resetText)
+                    .font(.system(size: 9, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
         .font(.caption2.weight(.semibold))
         .lineLimit(1)
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.08), in: Capsule())
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .help(helpText)
     }
 
@@ -879,6 +889,10 @@ private struct AccountQuotaBadge: View {
             return .orange
         }
         return .primary
+    }
+
+    private var resetText: String? {
+        displayMeter.resetDate.map { QuotaResetDateText.compact($0) }
     }
 
     private var helpText: String {
@@ -939,5 +953,10 @@ private enum RelativeTimeFormatter {
 }
 
 #Preview {
-    StatusPanelView(appCoordinator: AppCoordinator(), onOpenSettings: {}, onQuit: {})
+    StatusPanelView(
+        appCoordinator: AppCoordinator(),
+        onOpenSettings: {},
+        onOpenAccountResetDetails: {},
+        onQuit: {}
+    )
 }

@@ -3,14 +3,13 @@ import SwiftUI
 struct StatusPanelView: View {
     static let preferredWidth: CGFloat = 400
     static let outerCornerRadius: CGFloat = 14
-    fileprivate static let otherAccountRowHeight: CGFloat = 81
+    fileprivate static let otherAccountRowHeight: CGFloat = 82
 
     static func preferredSize(accountCount: Int) -> NSSize {
         let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 2))
-        let rowDividers = max(0, visibleOtherAccountCount - 1)
         let height = min(
-            560,
-            max(420, 308 + visibleOtherAccountCount * otherAccountRowHeight + rowDividers)
+            508,
+            max(374, 255 + visibleOtherAccountCount * otherAccountRowHeight)
         )
         return NSSize(width: preferredWidth, height: height)
     }
@@ -21,6 +20,7 @@ struct StatusPanelView: View {
     @ObservedObject private var quotaRefreshSettingsStore: QuotaRefreshSettingsStore
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isActionsMenuPresented = false
 
     private let onOpenSettings: () -> Void
     private let onOpenAccountResetDetails: () -> Void
@@ -43,14 +43,14 @@ struct StatusPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-
             accountSection
-                .frame(maxHeight: .infinity, alignment: .top)
+                .fixedSize(horizontal: false, vertical: true)
                 .panelSectionSurface()
                 .padding(.horizontal, 14)
-                .padding(.top, 4)
+                .padding(.top, 8)
                 .padding(.bottom, 6)
+
+            Spacer(minLength: 0)
 
             footer
         }
@@ -91,28 +91,6 @@ struct StatusPanelView: View {
         return Color.black.opacity(0.12)
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text("CodexMeter")
-                .font(.headline)
-
-            Spacer(minLength: 8)
-
-            Button {
-                onOpenSettings()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .buttonStyle(QuickPanelIconButtonStyle(size: 32))
-            .help("Settings")
-            .accessibilityLabel("Settings")
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-    }
-
     private var accountSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let activeAccount = accountStore.activeAccount {
@@ -131,14 +109,13 @@ struct StatusPanelView: View {
             }
 
             if !otherAccounts.isEmpty {
-                Divider()
-
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(otherAccounts.enumerated()), id: \.element.id) { index, account in
+                        ForEach(otherAccounts) { account in
                             let quota = quotaSnapshot(for: account)
                             SwitchAccountRow(
                                 plan: CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType),
+                                planColumnWidth: otherAccountPlanColumnWidth,
                                 email: CodexAccountDisplay.email(for: account),
                                 quota: quota,
                                 status: switchStatus(for: account),
@@ -146,11 +123,6 @@ struct StatusPanelView: View {
                                 isInteractionDisabled: appCoordinator.isSwitching
                             ) {
                                 appCoordinator.switchToAccount(account)
-                            }
-
-                            if index < otherAccounts.count - 1 {
-                                Divider()
-                                    .padding(.horizontal, 4)
                             }
                         }
                     }
@@ -165,104 +137,156 @@ struct StatusPanelView: View {
         let status = footerStatus
 
         return HStack(alignment: .center, spacing: 10) {
-            Image(systemName: status.systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(status.color)
-                .frame(width: 18, height: 18)
+            footerStatusView(status)
 
-            VStack(alignment: .leading, spacing: 2) {
+            Spacer(minLength: 8)
+
+            footerActions
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .frame(minHeight: 54)
+    }
+
+    private func footerStatusView(_ status: PanelFooterStatus) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: status.systemImage)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(
+                    status.isEmphasized
+                        ? status.color
+                        : Color.secondary.opacity(0.72)
+                )
+                .frame(width: 14, height: 14)
+
+            VStack(alignment: .leading, spacing: 1) {
                 Text(status.title)
-                    .font(.caption.weight(status.isEmphasized ? .semibold : .regular))
-                    .foregroundStyle(status.isEmphasized ? status.color : Color.secondary)
+                    .font(.system(size: 11.5, weight: status.isEmphasized ? .semibold : .regular))
+                    .foregroundStyle(
+                        status.isEmphasized
+                            ? status.color
+                            : Color.secondary.opacity(0.72)
+                    )
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if let detail = status.detail {
                     Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(Color.secondary.opacity(0.62))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
-            .layoutPriority(1)
-            .help(status.helpText)
+        }
+        .frame(minHeight: PanelFooterActionMetrics.groupHeight)
+        .layoutPriority(1)
+        .help(status.helpText)
+    }
 
-            Spacer(minLength: 8)
-
-            actionsMenu
-
+    private var footerActions: some View {
+        HStack(spacing: PanelFooterActionMetrics.controlSpacing) {
             Button {
+                isActionsMenuPresented = false
                 appCoordinator.refreshQuotaState()
             } label: {
-                if isRefreshingAnyQuota {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 14, height: 14)
+                HStack(spacing: 6) {
+                    if isRefreshingAnyQuota {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 13, height: 13)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(width: 13, height: 13)
+                    }
+
+                    Text(footerActionTitle)
+                        .font(.system(size: PanelFooterActionMetrics.titleFontSize, weight: .regular))
+                        .lineLimit(1)
                 }
+                .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
+                .frame(height: PanelFooterActionMetrics.controlHeight)
             }
-            .buttonStyle(QuickPanelIconButtonStyle(size: 32))
+            .buttonStyle(PanelFooterActionButtonStyle())
+            .keyboardShortcut("r", modifiers: .command)
             .disabled(isRefreshingAnyQuota)
             .help(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
             .accessibilityLabel(footerActionTitle)
+
+            actionsButton
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 9)
-        .padding(.bottom, 10)
-        .frame(minHeight: 54)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Color.secondary.opacity(0.14))
-                .frame(height: 0.5)
-                .padding(.horizontal, 14)
-        }
+        .padding(.horizontal, PanelFooterActionMetrics.groupHorizontalPadding)
+        .frame(height: PanelFooterActionMetrics.groupHeight)
+        .panelFooterFloatingSurface()
+        .fixedSize()
     }
 
-    private var actionsMenu: some View {
-        Menu {
-            Button {
-                appCoordinator.addAccountWithOAuth()
-            } label: {
-                SwiftUI.Label("Add Account...", systemImage: "person.badge.plus")
-            }
-            .disabled(appCoordinator.isLoggingIn)
-
-            Button {
-                appCoordinator.refreshAllAccountQuotaState()
-            } label: {
-                SwiftUI.Label("Refresh All Accounts", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(isRefreshingAnyQuota)
-
-            Divider()
-
-            Button {
-                onOpenSettings()
-            } label: {
-                SwiftUI.Label("Account Settings...", systemImage: "person.2")
-            }
-
-            Divider()
-
-            Button(role: .destructive) {
-                onQuit()
-            } label: {
-                SwiftUI.Label("Quit CodexMeter", systemImage: "power")
-            }
+    private var actionsButton: some View {
+        Button {
+            isActionsMenuPresented.toggle()
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .bold))
-                .quickPanelIconSurface(size: 32)
+            PanelFooterMenuLabel(
+                title: "Actions",
+                systemImage: "gearshape"
+            )
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .buttonStyle(
+            PanelFooterActionButtonStyle(
+                isSelected: isActionsMenuPresented,
+                cornerRadius: PanelFooterActionMetrics.controlCornerRadius
+            )
+        )
+        .keyboardShortcut("k", modifiers: .command)
         .help("Actions")
         .accessibilityLabel("Actions")
+        .background(
+            StatusPanelActionMenuPresenter(
+                isPresented: $isActionsMenuPresented,
+                items: actionItems,
+                placement: .panelFooterTopTrailing
+            )
+        )
+        .animation(.easeOut(duration: 0.12), value: isActionsMenuPresented)
+    }
+
+    private var actionItems: [StatusPanelActionItem] {
+        [
+            StatusPanelActionItem(
+                id: "add-account",
+                title: "Add Account...",
+                systemImage: "person.badge.plus",
+                isEnabled: !appCoordinator.isLoggingIn
+            ) {
+                appCoordinator.addAccountWithOAuth()
+            },
+            StatusPanelActionItem(
+                id: "refresh-all-accounts",
+                title: "Refresh All Accounts",
+                systemImage: "arrow.triangle.2.circlepath",
+                isEnabled: !isRefreshingAnyQuota
+            ) {
+                appCoordinator.refreshAllAccountQuotaState()
+            },
+            StatusPanelActionItem(
+                id: "account-settings",
+                title: "Account Settings...",
+                systemImage: "gearshape",
+                startsGroup: true
+            ) {
+                onOpenSettings()
+            },
+            StatusPanelActionItem(
+                id: "quit",
+                title: "Quit CodexMeter",
+                systemImage: "power",
+                role: .destructive,
+                startsGroup: true
+            ) {
+                onQuit()
+            }
+        ]
     }
 
     private var isRefreshingAnyQuota: Bool {
@@ -343,7 +367,7 @@ struct StatusPanelView: View {
 
         if let latest = snapshot.lastRefreshDate {
             return PanelFooterStatus(
-                title: "Updated \(latest.formatted(date: .omitted, time: .shortened))",
+                title: "Updated · \(latest.formatted(date: .omitted, time: .shortened))",
                 detail: nil,
                 systemImage: "clock",
                 color: .secondary,
@@ -354,7 +378,7 @@ struct StatusPanelView: View {
 
         if let attempt = snapshot.lastAttemptDate {
             return PanelFooterStatus(
-                title: "Last attempt \(attempt.formatted(date: .omitted, time: .shortened))",
+                title: "Last attempt · \(attempt.formatted(date: .omitted, time: .shortened))",
                 detail: nil,
                 systemImage: "clock",
                 color: .secondary,
@@ -393,12 +417,15 @@ struct StatusPanelView: View {
 
     private var accountListHeight: CGFloat {
         let visibleCount = min(otherAccounts.count, 2)
-        guard visibleCount > 0 else {
-            return 0
-        }
-
         return CGFloat(visibleCount) * Self.otherAccountRowHeight
-            + CGFloat(max(0, visibleCount - 1))
+    }
+
+    private var otherAccountPlanColumnWidth: CGFloat {
+        otherAccounts.reduce(PlanBadge.minimumColumnWidth) { width, account in
+            let quota = quotaSnapshot(for: account)
+            let plan = CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType)
+            return max(width, PlanBadge.preferredWidth(for: plan))
+        }
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -509,6 +536,8 @@ private struct PanelFooterStatus {
 }
 
 private struct PlanBadge: View {
+    static let minimumColumnWidth: CGFloat = 42
+
     let plan: CodexPlan
 
     var body: some View {
@@ -519,6 +548,12 @@ private struct PlanBadge: View {
             .padding(.vertical, 2)
             .background(Color.secondary.opacity(0.10), in: Capsule())
             .lineLimit(1)
+    }
+
+    static func preferredWidth(for plan: CodexPlan) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        let textWidth = (plan.displayName as NSString).size(withAttributes: [.font: font]).width
+        return max(minimumColumnWidth, ceil(textWidth) + 12)
     }
 }
 
@@ -615,6 +650,140 @@ private struct QuickPanelIconButtonStyle: ButtonStyle {
     }
 }
 
+private enum PanelFooterActionMetrics {
+    static let groupHeight: CGFloat = 36
+    static let groupHorizontalPadding: CGFloat = 4
+    static let controlHeight: CGFloat = 28
+    static let controlSpacing: CGFloat = 8
+    static let controlHorizontalPadding: CGFloat = 10
+    static let titleFontSize: CGFloat = 13
+    static let controlCornerRadius: CGFloat = controlHeight / 2
+}
+
+private struct PanelFooterActionButtonStyle: ButtonStyle {
+    var isSelected = false
+    var cornerRadius: CGFloat = PanelFooterActionMetrics.controlCornerRadius
+
+    func makeBody(configuration: Configuration) -> some View {
+        PanelFooterActionButtonStyleBody(
+            configuration: configuration,
+            isSelected: isSelected,
+            cornerRadius: cornerRadius
+        )
+    }
+}
+
+private struct PanelFooterActionButtonStyleBody: View {
+    let configuration: ButtonStyle.Configuration
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(Color.primary.opacity(isEnabled ? 0.92 : 0.4))
+            .background {
+                PanelFooterControlBackground(
+                    isSelected: isEnabled && (isSelected || configuration.isPressed),
+                    isHovering: isEnabled && isHovering,
+                    cornerRadius: cornerRadius
+                )
+            }
+            .contentShape(
+                RoundedRectangle(
+                    cornerRadius: cornerRadius,
+                    style: .continuous
+                )
+            )
+            .onHover { hovering in
+                isHovering = isEnabled && hovering
+            }
+            .onChange(of: isEnabled) {
+                if !isEnabled {
+                    isHovering = false
+                }
+            }
+    }
+}
+
+private struct PanelFooterMenuLabel: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 13, height: 13)
+
+            Text(title)
+                .font(.system(size: PanelFooterActionMetrics.titleFontSize, weight: .regular))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
+        .frame(height: PanelFooterActionMetrics.controlHeight)
+    }
+}
+
+private struct PanelFooterControlBackground: View {
+    let isSelected: Bool
+    let isHovering: Bool
+    let cornerRadius: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if isSelected || isHovering {
+            RoundedRectangle(
+                cornerRadius: cornerRadius,
+                style: .continuous
+            )
+            .fill(fillColor)
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(
+                        cornerRadius: cornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(highlightColor, lineWidth: 0.6)
+                    .blendMode(.screen)
+                }
+            }
+            .padding(.horizontal, 1)
+        }
+    }
+
+    private var fillColor: Color {
+        if isSelected {
+            return Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.12)
+        }
+
+        return Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.065)
+    }
+
+    private var highlightColor: Color {
+        Color.white.opacity(colorScheme == .dark ? 0.16 : 0.50)
+    }
+}
+
+private struct PanelFooterFloatingSurfaceModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .glassEffect(
+                .regular,
+                in: .rect(cornerRadius: PanelFooterActionMetrics.groupHeight / 2)
+            )
+            .contentShape(
+                RoundedRectangle(
+                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
+                    style: .continuous
+                )
+            )
+    }
+}
+
 private extension View {
     func panelSectionSurface() -> some View {
         modifier(PanelSectionSurface())
@@ -622,6 +791,10 @@ private extension View {
 
     func quickPanelIconSurface(size: CGFloat, isPressed: Bool = false) -> some View {
         modifier(QuickPanelIconSurfaceModifier(size: size, isPressed: isPressed))
+    }
+
+    func panelFooterFloatingSurface() -> some View {
+        modifier(PanelFooterFloatingSurfaceModifier())
     }
 }
 
@@ -821,6 +994,7 @@ private enum QuotaResetDateText {
 
 private struct SwitchAccountRow: View {
     let plan: CodexPlan
+    let planColumnWidth: CGFloat
     let email: String
     let quota: CodexQuotaSnapshot
     let status: AccountSwitchStatus
@@ -839,6 +1013,7 @@ private struct SwitchAccountRow: View {
                 HStack(alignment: .center, spacing: 6) {
                     PlanBadge(plan: plan)
                         .fixedSize()
+                        .frame(width: planColumnWidth, alignment: .leading)
 
                     Text(email)
                         .font(.subheadline.weight(.medium))
@@ -859,11 +1034,16 @@ private struct SwitchAccountRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             switchAction
+                .frame(width: 30, height: 30)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 8)
         .frame(height: StatusPanelView.otherAccountRowHeight)
         .contentShape(Rectangle())
+        .overlay(alignment: .top) {
+            Divider()
+                .padding(.horizontal, 4)
+        }
     }
 
     private var quotaStrip: some View {
@@ -897,10 +1077,12 @@ private struct SwitchAccountRow: View {
             .help(switchActionHelp)
             .accessibilityLabel(actionTitle)
         } else {
-            SwiftUI.Label(status.title, systemImage: status.symbolName)
-                .font(.caption2.weight(.medium))
+            Image(systemName: status.symbolName)
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(status.color)
-                .lineLimit(1)
+                .frame(width: 30, height: 30)
+                .help(status.title)
+                .accessibilityLabel(status.title)
         }
     }
 

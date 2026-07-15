@@ -490,6 +490,29 @@ private struct MenuBarComponentSelector: NSViewRepresentable {
     }
 }
 
+private struct OverlayVerticalScrollerConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        configureEnclosingScrollView(from: view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        configureEnclosingScrollView(from: view)
+    }
+
+    private func configureEnclosingScrollView(from view: NSView) {
+        DispatchQueue.main.async {
+            guard let scrollView = view.enclosingScrollView else {
+                return
+            }
+
+            scrollView.scrollerStyle = .overlay
+            scrollView.autohidesScrollers = true
+        }
+    }
+}
+
 private struct AccountsSettingsView: View {
     @ObservedObject private var appCoordinator: AppCoordinator
     @ObservedObject private var accountStore: CodexAccountStore
@@ -544,6 +567,7 @@ private struct AccountsSettingsView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(OverlayVerticalScrollerConfigurator())
             }
 
             Divider()
@@ -737,13 +761,15 @@ private struct AccountSettingsRow: View {
                 actionRow
             }
 
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
                 identityMetadataBlock
 
-                Spacer(minLength: 12)
+                if !isExpanded {
+                    Spacer(minLength: 12)
 
-                SettingsQuotaCell(title: "5H", snapshot: quota, meter: quota.fiveHourMeter)
-                SettingsQuotaCell(title: "Week", snapshot: quota, meter: quota.weeklyMeter)
+                    SettingsQuotaCell(title: "5H", snapshot: quota, meter: quota.fiveHourMeter)
+                    SettingsQuotaCell(title: "Week", snapshot: quota, meter: quota.weeklyMeter)
+                }
             }
         }
         .padding(14)
@@ -764,40 +790,50 @@ private struct AccountSettingsRow: View {
                     .lineLimit(1)
             }
         }
-        .frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
-        .layoutPriority(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var actionRow: some View {
         HStack(spacing: 6) {
             if isActive {
-                Text("Current")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(minWidth: 48)
+                Button {} label: {
+                    accountActionIcon("checkmark")
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.circle)
+                .controlSize(.small)
+                .tint(Color.accentColor)
+                .help("Current account")
+                .accessibilityLabel("Current account")
+                .accessibilityAddTraits(.isSelected)
             } else {
                 Button(action: onUse) {
                     if isSwitching {
                         ProgressView()
                             .controlSize(.small)
-                            .frame(minWidth: 48)
+                            .frame(width: 12, height: 12)
                     } else {
-                        Text(tokenFailure == nil ? "Use" : "Retry")
-                            .frame(minWidth: 48)
+                        accountActionIcon(tokenFailure == nil ? "arrow.right" : "arrow.clockwise")
                     }
                 }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
                 .controlSize(.small)
                 .disabled(isInteractionDisabled || needsSignIn)
-                .help(needsSignIn ? "Sign in again before using this account" : "Use this account")
+                .help(switchAccountHelp)
+                .accessibilityLabel(tokenFailure == nil ? "Switch to this account" : "Retry switching to this account")
             }
+
+            removeAccountButton
 
             Button {
                 onToggleDetails()
             } label: {
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .frame(width: 26, height: 26)
+                accountActionIcon(isExpanded ? "chevron.up" : "chevron.down")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.small)
             .help(isExpanded ? "Hide details" : "Show details")
             .accessibilityLabel(isExpanded ? "Hide account details" : "Show account details")
         }
@@ -812,14 +848,27 @@ private struct AccountSettingsRow: View {
                 onToggle: onToggleResetCredits
             )
 
-            LazyVGrid(
-                columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
-                alignment: .leading,
-                spacing: 12
-            ) {
-                AccountDetailCell(title: "Session", value: tokenStatusText, systemImage: tokenStatusIcon, color: tokenStatusColor)
-                AccountDetailCell(title: "Quota data", value: quotaUpdatedText, systemImage: "clock")
-                AccountDetailCell(title: "Subscription", value: subscriptionText, systemImage: "calendar.badge.checkmark")
+            HStack(spacing: 0) {
+                AccountMetadataItem(
+                    title: "Session",
+                    value: tokenStatusText,
+                    systemImage: tokenStatusIcon,
+                    iconColor: tokenStatusColor
+                )
+
+                Divider()
+
+                AccountMetadataItem(
+                    title: "Subscription",
+                    value: subscriptionText,
+                    systemImage: "calendar.badge.checkmark",
+                    titleHelp: subscriptionLastCheckedHelp
+                )
+            }
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.8)
             }
 
             if let quotaError = quota.lastError {
@@ -838,23 +887,38 @@ private struct AccountSettingsRow: View {
                 )
             }
 
-            Divider()
-
-            HStack(spacing: 12) {
-                Text("Remove this saved identity from CodexMeter.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    showsRemovalConfirmation = true
-                } label: {
-                    SwiftUI.Label("Remove Account", systemImage: "trash")
-                }
-                .controlSize(.small)
-            }
         }
+    }
+
+    private var removeAccountButton: some View {
+        Button(role: .destructive) {
+            showsRemovalConfirmation = true
+        } label: {
+            accountActionIcon("trash")
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .tint(Color(nsColor: .systemRed))
+        .help("Remove \(email)")
+        .accessibilityLabel("Remove account")
+        .accessibilityValue(email)
+    }
+
+    private func accountActionIcon(_ systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 11, weight: .semibold))
+            .frame(width: 12, height: 12)
+    }
+
+    private var switchAccountHelp: String {
+        if needsSignIn {
+            return "Sign in again before switching to this account"
+        }
+        if tokenFailure != nil {
+            return "Retry switching to this account"
+        }
+        return "Switch to this account"
     }
 
     private var cardBorderColor: Color {
@@ -951,12 +1015,14 @@ private struct AccountSettingsRow: View {
         return subscription.hasAnyValue ? "Available" : "Not available"
     }
 
-    private var quotaUpdatedText: String {
-        quota.lastRefreshDate.map {
-            let prefix = quota.isStale ? "Data from" : "Updated"
-            return "\(prefix) \($0.formatted(date: .omitted, time: .shortened))"
-        } ?? "Not updated"
+    private var subscriptionLastCheckedHelp: String? {
+        guard let lastChecked = subscription.lastChecked else {
+            return nil
+        }
+
+        return "Last checked \(lastChecked.formatted(date: .long, time: .standard))"
     }
+
 }
 
 private struct SettingsUsageLimitsCard: View {
@@ -1368,25 +1434,45 @@ private enum SettingsQuotaTone {
     }
 }
 
-private struct AccountDetailCell: View {
+private struct AccountMetadataItem: View {
     let title: String
     let value: String
     let systemImage: String
-    var color: Color = .secondary
+    var iconColor: Color = .secondary
+    var titleHelp: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            SwiftUI.Label(title, systemImage: systemImage)
-                .font(.caption)
-                .foregroundStyle(color)
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .foregroundStyle(iconColor)
+                    .frame(width: 18)
+
+                Text(title)
+
+                if let titleHelp {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                        .help(titleHelp)
+                        .accessibilityLabel("\(title) check time")
+                        .accessibilityValue(titleHelp)
+                }
+            }
+            .font(.callout.weight(.medium))
 
             Text(value)
-                .font(.callout)
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(value)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(value)
     }
 }
 

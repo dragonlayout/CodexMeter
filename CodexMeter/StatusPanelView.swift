@@ -113,6 +113,7 @@ struct StatusPanelView: View {
 
                 QuotaSummaryCard(
                     snapshot: quotaStore.snapshot,
+                    resetExpiryScale: resetExpiryScale,
                     onOpenResetDetails: { onOpenAccountResetDetails(activeAccount.id) }
                 )
             } else {
@@ -133,6 +134,7 @@ struct StatusPanelView: View {
                                 planColumnWidth: otherAccountPlanColumnWidth,
                                 email: CodexAccountDisplay.email(for: account),
                                 quota: quota,
+                                resetExpiryScale: resetExpiryScale,
                                 status: switchStatus(for: account),
                                 isSwitching: appCoordinator.switchingAccountID == account.id,
                                 isInteractionDisabled: appCoordinator.isSwitching,
@@ -447,6 +449,24 @@ struct StatusPanelView: View {
             let plan = CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType)
             return max(width, PlanBadge.preferredWidth(for: plan))
         }
+    }
+
+    private var resetExpiryScale: ResetExpiryTimelineScale {
+        let now = Date()
+        let activeDates = ResetExpiryTimeline
+            .nextExpiryDate(for: quotaStore.snapshot.displayResetCredits(), now: now)
+            .map { [$0] } ?? []
+        let otherDates = otherAccounts.compactMap {
+            ResetExpiryTimeline.nextExpiryDate(
+                for: quotaSnapshot(for: $0).displayResetCredits(),
+                now: now
+            )
+        }
+
+        return ResetExpiryTimelineScale.adaptive(
+            expiryDates: activeDates + otherDates,
+            now: now
+        )
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -815,6 +835,7 @@ private extension View {
 
 private struct QuotaSummaryCard: View {
     let snapshot: CodexQuotaSnapshot
+    let resetExpiryScale: ResetExpiryTimelineScale
     let onOpenResetDetails: () -> Void
 
     var body: some View {
@@ -836,6 +857,7 @@ private struct QuotaSummaryCard: View {
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
                 ResetCreditsRing(
                     snapshot: snapshot.displayResetCredits(),
+                    scale: resetExpiryScale,
                     onOpenResetDetails: onOpenResetDetails
                 )
             }
@@ -969,112 +991,214 @@ private struct QuotaUsageRing: View {
     }
 }
 
-private struct ResetCreditsRing: View {
-    private static let displayCapacity = 5
+private struct ResetExpiryTimelineScale: Equatable {
+    private static let day: TimeInterval = 24 * 60 * 60
+    private static let week: TimeInterval = 7 * day
+    private static let month: TimeInterval = 30 * day
+    private static let quarter: TimeInterval = 90 * day
 
-    let snapshot: CodexResetCreditsSnapshot
-    let onOpenResetDetails: () -> Void
+    let duration: TimeInterval
 
-    var body: some View {
-        Button(action: onOpenResetDetails) {
-            VStack(alignment: .center, spacing: 4) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
+    static func adaptive(expiryDates: [Date], now: Date = Date()) -> ResetExpiryTimelineScale {
+        let furthestInterval = expiryDates
+            .map { $0.timeIntervalSince(now) }
+            .filter { $0 > 0 }
+            .max() ?? day
 
-                    if let ringPercent {
-                        Circle()
-                            .trim(from: 0, to: CGFloat(ringPercent) / 100)
-                            .stroke(
-                                ringColor,
-                                style: StrokeStyle(lineWidth: 5, lineCap: .round)
-                            )
-                            .rotationEffect(.degrees(-90))
-                    }
-
-                    Text(valueText)
-                        .font(StatusPanelTypography.secondaryEmphasized)
-                        .foregroundStyle(valueColor)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-                .frame(width: 48, height: 48)
-
-                Text("Resets")
-                    .font(StatusPanelTypography.secondaryEmphasized)
-                    .lineLimit(1)
-
-                Text(expiryText)
-                    .font(StatusPanelTypography.auxiliary)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .top)
-            .contentShape(Rectangle())
+        if furthestInterval <= day {
+            return ResetExpiryTimelineScale(duration: day)
         }
-        .buttonStyle(.plain)
-        .help(helpText)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Reset credits")
-        .accessibilityHint("Opens this account's reset credit details in Settings")
-        .accessibilityValue(helpText)
-    }
 
-    private var valueText: String {
-        snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue
-    }
-
-    private var ringPercent: Int? {
-        snapshot.availableCount.map {
-            min(100, max(0, $0) * 100 / Self.displayCapacity)
+        if furthestInterval <= week {
+            return ResetExpiryTimelineScale(duration: week)
         }
+
+        if furthestInterval <= month {
+            return ResetExpiryTimelineScale(duration: month)
+        }
+
+        return ResetExpiryTimelineScale(duration: quarter)
     }
 
-    private var ringColor: Color {
-        guard let ringPercent else {
+    func fraction(until date: Date, now: Date) -> CGFloat {
+        CGFloat(max(0, min(1, date.timeIntervalSince(now) / duration)))
+    }
+}
+
+private enum ResetExpiryTimeline {
+    private static let day: TimeInterval = 24 * 60 * 60
+
+    static func nextExpiryDate(for snapshot: CodexResetCreditsSnapshot, now: Date) -> Date? {
+        if let nearest = snapshot.expiryDates
+            .filter({ $0 > now })
+            .min()
+        {
+            return nearest
+        }
+
+        guard let nextExpiryDate = snapshot.nextExpiryDate,
+              nextExpiryDate > now
+        else {
+            return nil
+        }
+
+        return nextExpiryDate
+    }
+
+    static func urgencyColor(for date: Date?, now: Date) -> Color {
+        guard let date else {
             return .secondary
         }
 
-        if ringPercent < 20 {
+        let interval = date.timeIntervalSince(now)
+        if interval <= day {
             return .red
         }
 
-        if ringPercent < 50 {
+        if interval <= 3 * day {
             return .orange
         }
 
         return .green
     }
 
-    private var valueColor: Color {
-        snapshot.availableCount == nil ? .secondary : ringColor
-    }
-
-    private var expiryText: String {
-        if let nextExpiryDate = snapshot.nextExpiryDate {
-            return "Next expires \(QuotaResetDateText.compact(nextExpiryDate))"
+    static func detailText(for snapshot: CodexResetCreditsSnapshot, now: Date) -> String {
+        guard let nextExpiryDate = nextExpiryDate(for: snapshot, now: now) else {
+            return snapshot.availableCount == nil ? snapshot.statusText : "Expiration unavailable"
         }
 
-        return snapshot.availableCount == nil ? snapshot.statusText : "No credits expiring"
+        return "Resets \(QuotaResetDateText.compact(nextExpiryDate, now: now))"
     }
 
-    private var helpText: String {
+    static func helpText(for snapshot: CodexResetCreditsSnapshot, now: Date) -> String {
         guard let count = snapshot.availableCount else {
             return snapshot.statusText
         }
 
-        guard let nextExpiryDate = snapshot.nextExpiryDate else {
-            return "\(count) resets available, none expiring"
+        guard let nextExpiryDate = nextExpiryDate(for: snapshot, now: now) else {
+            return "\(count) resets available, expiration unavailable"
         }
 
         return "\(count) resets available, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
     }
 }
 
+private struct ResetExpiryTimelineRing: View {
+    let snapshot: CodexResetCreditsSnapshot
+    let scale: ResetExpiryTimelineScale
+    let now: Date
+
+    var body: some View {
+        let nextExpiryDate = ResetExpiryTimeline.nextExpiryDate(for: snapshot, now: now)
+        let urgencyColor = ResetExpiryTimeline.urgencyColor(for: nextExpiryDate, now: now)
+        let fraction = nextExpiryDate.map { scale.fraction(until: $0, now: now) }
+
+        ZStack {
+            Circle()
+                .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
+                .padding(2)
+
+            if let fraction {
+                Circle()
+                    .trim(from: 1 - fraction, to: 1)
+                    .stroke(
+                        urgencyColor,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .padding(2)
+            }
+
+            Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
+                .font(StatusPanelTypography.secondaryEmphasized)
+                .foregroundStyle(
+                    snapshot.availableCount == nil
+                        ? Color.secondary
+                        : urgencyColor
+                )
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+    }
+}
+
+private struct ResetExpiryTimelineBar: View {
+    let snapshot: CodexResetCreditsSnapshot
+    let scale: ResetExpiryTimelineScale
+    let now: Date
+
+    var body: some View {
+        GeometryReader { proxy in
+            let nextExpiryDate = ResetExpiryTimeline.nextExpiryDate(for: snapshot, now: now)
+            let urgencyColor = ResetExpiryTimeline.urgencyColor(for: nextExpiryDate, now: now)
+            let fraction = nextExpiryDate.map { scale.fraction(until: $0, now: now) }
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.14))
+                    .frame(height: 4)
+
+                if let fraction {
+                    Capsule()
+                        .fill(urgencyColor)
+                        .frame(
+                            width: max(
+                                2,
+                                proxy.size.width * fraction
+                            ),
+                            height: 4
+                        )
+                }
+            }
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ResetCreditsRing: View {
+    let snapshot: CodexResetCreditsSnapshot
+    let scale: ResetExpiryTimelineScale
+    let onOpenResetDetails: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Button(action: onOpenResetDetails) {
+                VStack(alignment: .center, spacing: 4) {
+                    ResetExpiryTimelineRing(
+                        snapshot: snapshot,
+                        scale: scale,
+                        now: context.date
+                    )
+                    .frame(width: 48, height: 48)
+
+                    Text("Resets")
+                        .font(StatusPanelTypography.secondaryEmphasized)
+                        .lineLimit(1)
+
+                    Text(ResetExpiryTimeline.detailText(for: snapshot, now: context.date))
+                        .font(StatusPanelTypography.auxiliary)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Reset credits")
+            .accessibilityHint("Opens this account's reset credit details in Settings")
+            .accessibilityValue(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
+        }
+    }
+}
+
 private enum QuotaResetDateText {
     static func compact(_ date: Date, now: Date = Date()) -> String {
-        if Calendar.current.isDate(date, inSameDayAs: now) {
+        let interval = date.timeIntervalSince(now)
+        if interval > 0, interval < 24 * 60 * 60 {
             return date.formatted(date: .omitted, time: .shortened)
         }
 
@@ -1087,6 +1211,7 @@ private struct SwitchAccountRow: View {
     let planColumnWidth: CGFloat
     let email: String
     let quota: CodexQuotaSnapshot
+    let resetExpiryScale: ResetExpiryTimelineScale
     let status: AccountSwitchStatus
     let isSwitching: Bool
     let isInteractionDisabled: Bool
@@ -1144,6 +1269,7 @@ private struct SwitchAccountRow: View {
             AccountQuotaMetric(label: "Week", snapshot: quota, meter: quota.weeklyMeter)
             AccountResetCreditsMetric(
                 snapshot: quota.displayResetCredits(),
+                scale: resetExpiryScale,
                 onOpenResetDetails: onOpenResetDetails
             )
         }
@@ -1373,79 +1499,54 @@ private struct AccountQuotaProgressBar: View {
 }
 
 private struct AccountResetCreditsMetric: View {
-    private static let displayCapacity = 5
-
     let snapshot: CodexResetCreditsSnapshot
+    let scale: ResetExpiryTimelineScale
     let onOpenResetDetails: () -> Void
 
     var body: some View {
-        Button(action: onOpenResetDetails) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Resets")
-                        .font(StatusPanelTypography.secondaryEmphasized)
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Button(action: onOpenResetDetails) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Resets")
+                            .font(StatusPanelTypography.secondaryEmphasized)
 
-                    Spacer(minLength: 6)
+                        Spacer(minLength: 6)
 
-                    Text(valueText)
-                        .font(StatusPanelTypography.secondary)
-                        .foregroundStyle(valueColor)
+                        Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
+                            .font(StatusPanelTypography.secondary)
+                            .foregroundStyle(
+                                snapshot.availableCount == nil
+                                    ? Color.secondary
+                                    : Color.primary
+                            )
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+
+                    ResetExpiryTimelineBar(
+                        snapshot: snapshot,
+                        scale: scale,
+                        now: context.date
+                    )
+
+                    Text(ResetExpiryTimeline.detailText(for: snapshot, now: context.date))
+                        .font(StatusPanelTypography.auxiliary)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
-
-                AccountQuotaProgressBar(percent: barPercent)
-
-                Text(expiryText)
-                    .font(StatusPanelTypography.auxiliary)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 38, alignment: .top)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 38, alignment: .top)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Reset credits")
+            .accessibilityHint("Opens this account's reset credit details in Settings")
+            .accessibilityValue(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
         }
-        .buttonStyle(.plain)
-        .help(helpText)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Reset credits")
-        .accessibilityHint("Opens this account's reset credit details in Settings")
-        .accessibilityValue(helpText)
-    }
-
-    private var valueText: String {
-        snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue
-    }
-
-    private var valueColor: Color {
-        snapshot.availableCount == nil ? .secondary : .primary
-    }
-
-    private var barPercent: Int? {
-        snapshot.availableCount.map {
-            min(100, max(0, $0) * 100 / Self.displayCapacity)
-        }
-    }
-
-    private var expiryText: String {
-        if let nextExpiryDate = snapshot.nextExpiryDate {
-            return "Next expires \(QuotaResetDateText.compact(nextExpiryDate))"
-        }
-
-        return snapshot.availableCount == nil ? snapshot.statusText : "No credits expiring"
-    }
-
-    private var helpText: String {
-        guard let count = snapshot.availableCount else {
-            return snapshot.statusText
-        }
-
-        guard let nextExpiryDate = snapshot.nextExpiryDate else {
-            return "\(count) resets available, none expiring"
-        }
-
-        return "\(count) resets available, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
     }
 }
 
@@ -1464,25 +1565,6 @@ private struct EmptyStateBlock: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-private enum RelativeTimeFormatter {
-    static func shortDuration(until date: Date, now: Date = Date()) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(now)))
-        let days = seconds / 86_400
-        let hours = (seconds % 86_400) / 3_600
-        let minutes = (seconds % 3_600) / 60
-
-        if days > 0 {
-            return hours > 0 ? "\(days)d \(hours)h" : "\(days)d"
-        }
-
-        if hours > 0 {
-            return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
-        }
-
-        return "\(max(1, minutes))m"
     }
 }
 

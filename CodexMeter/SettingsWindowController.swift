@@ -97,7 +97,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     func showActiveAccountResetDetails() {
-        viewState.requestAccountResetDetails(accountID: appCoordinator.accountStore.document.activeAccountId)
+        showAccountResetDetails(accountID: appCoordinator.accountStore.document.activeAccountId)
+    }
+
+    func showAccountResetDetails(accountID: String?) {
+        viewState.requestAccountResetDetails(accountID: accountID)
         show()
     }
 

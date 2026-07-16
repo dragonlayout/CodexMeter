@@ -8,7 +8,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
 
     private let appCoordinator: AppCoordinator
     private let onOpenSettings: () -> Void
-    private let onOpenAccountResetDetails: () -> Void
+    private let onOpenAccountResetDetails: (String) -> Void
     private let onQuit: () -> Void
     private let screenPadding: CGFloat = 8
     private var panel: CodexMeterPanel?
@@ -24,7 +24,7 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
     init(
         appCoordinator: AppCoordinator,
         onOpenSettings: @escaping () -> Void,
-        onOpenAccountResetDetails: @escaping () -> Void,
+        onOpenAccountResetDetails: @escaping (String) -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.appCoordinator = appCoordinator
@@ -115,9 +115,9 @@ final class StatusPanelController: NSObject, NSWindowDelegate {
                 self?.close(reason: "openSettings")
                 self?.onOpenSettings()
             },
-            onOpenAccountResetDetails: { [weak self] in
+            onOpenAccountResetDetails: { [weak self] accountID in
                 self?.close(reason: "openAccountResetDetails")
-                self?.onOpenAccountResetDetails()
+                self?.onOpenAccountResetDetails(accountID)
             },
             onQuit: onQuit
         )

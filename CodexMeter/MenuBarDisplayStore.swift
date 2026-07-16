@@ -718,7 +718,7 @@ private extension MenuBarDisplayModuleConfiguration {
         let percent = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 } ?? 0.5
         let percentage = meter.remainingPercent.map { Double(max(0, min(100, $0))) / 100 }
         let resetMinutes = meter.resetDate.map { max(0, Int($0.timeIntervalSinceNow / 60)) }
-        let resetText = meter.resetDate.map { shortDuration(until: $0) } ?? "--"
+        let resetText = meter.resetDate.map { shortDuration(until: $0) } ?? CodexQuotaDisplayText.missingValue
         let label = showDescriptiveLabels ? id.descriptiveLabel : id.shortLabel
         let text = textSummary(
             label: label,
@@ -794,9 +794,9 @@ private extension String {
         case "Sign in to load":
             return "Sign in"
         case "Not loaded":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return self
         }

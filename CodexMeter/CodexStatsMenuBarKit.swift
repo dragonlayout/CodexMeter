@@ -965,7 +965,7 @@ public class BatteryDetailsWidget: WidgetWrapper {
 
         switch self.mode {
         case "percentage":
-            var value = "n/a"
+            var value = CodexQuotaDisplayText.missingValue
             if let percentage = self.percentage {
                 value = "\(Int((percentage.rounded(toPlaces: 2)) * 100))%"
             }
@@ -976,7 +976,7 @@ public class BatteryDetailsWidget: WidgetWrapper {
                 x: x
             ).rounded(.up)
         case "percentageAndTime":
-            var value = "n/a"
+            var value = CodexQuotaDisplayText.missingValue
             if let percentage = self.percentage {
                 value = "\(Int((percentage.rounded(toPlaces: 2)) * 100))%"
             }
@@ -990,7 +990,7 @@ public class BatteryDetailsWidget: WidgetWrapper {
                 width = self.drawOneRow(value: value, x: x).rounded(.up)
             }
         case "timeAndPercentage":
-            var value = "n/a"
+            var value = CodexQuotaDisplayText.missingValue
             if let percentage = self.percentage {
                 value = "\(Int((percentage.rounded(toPlaces: 2)) * 100))%"
             }
@@ -1203,7 +1203,7 @@ private enum CodexQuotaWidgetFormatter {
 
     static func countdownText(module: MenuBarDisplayModuleRender, format: String) -> String {
         guard let resetMinutes = module.resetMinutes else {
-            return "n/a"
+            return CodexQuotaDisplayText.missingValue
         }
         if module.id == .weekly {
             return weekDurationText(minutes: resetMinutes)
@@ -1229,7 +1229,7 @@ private enum CodexQuotaWidgetFormatter {
 
     static func resetDateText(module: MenuBarDisplayModuleRender) -> String {
         guard let resetDate = module.resetDate else {
-            return "n/a"
+            return CodexQuotaDisplayText.missingValue
         }
         if module.id == .weekly || !Calendar.current.isDateInToday(resetDate) {
             return formatted(resetDate, dateFormat: "MM/dd")
@@ -1260,7 +1260,7 @@ private enum CodexQuotaWidgetFormatter {
 
 final class QuotaSingleLineTextWidget: WidgetWrapper {
     private let item: String
-    private var value: String = "--"
+    private var value: String = CodexQuotaDisplayText.missingValue
     private var percentModeState: String = "remaining"
     private var timeFormatState: String = "short"
     private var currentModule: MenuBarDisplayModuleRender?
@@ -2142,7 +2142,7 @@ struct CodexStatsWidgetData: Equatable {
     }
 
     init(snapshot: MenuBarDisplaySnapshot, text: String) {
-        self.text = text.isEmpty ? "5H -- · W --" : text
+        self.text = text.isEmpty ? "5H \(CodexQuotaDisplayText.missingValue) · W \(CodexQuotaDisplayText.missingValue)" : text
         self.fiveHourPercentText = Self.percentText(snapshot.quota.fiveHourMeter)
         self.weeklyPercentText = Self.percentText(snapshot.quota.weeklyMeter)
         self.fiveHourPercent = Self.percentValue(snapshot.quota.fiveHourMeter)
@@ -2158,7 +2158,7 @@ struct CodexStatsWidgetData: Equatable {
         let fiveHour = render.modules.first { $0.id == .fiveHour } ?? Self.sample.module(.fiveHour)
         let weekly = render.modules.first { $0.id == .weekly } ?? Self.sample.module(.weekly)
 
-        self.text = render.title.isEmpty ? "5H -- · W --" : render.title
+        self.text = render.title.isEmpty ? "5H \(CodexQuotaDisplayText.missingValue) · W \(CodexQuotaDisplayText.missingValue)" : render.title
         self.fiveHourPercentText = fiveHour.percentText
         self.weeklyPercentText = weekly.percentText
         self.fiveHourPercent = fiveHour.percent
@@ -2181,13 +2181,13 @@ struct CodexStatsWidgetData: Equatable {
             id: id,
             widgets: [.label, .twoLineText],
             mergeWidgets: false,
-            text: "\(id.shortLabel) --",
-            percentText: "--",
+            text: "\(id.shortLabel) \(CodexQuotaDisplayText.missingValue)",
+            percentText: CodexQuotaDisplayText.missingValue,
             percent: 0.5,
             percentage: nil,
             resetMinutes: nil,
             resetDate: nil,
-            resetText: "--"
+            resetText: CodexQuotaDisplayText.missingValue
         )
     }
 
@@ -2233,7 +2233,7 @@ struct CodexStatsWidgetData: Equatable {
         let percent = percentValue(meter)
         let percentage = optionalPercentValue(meter)
         let resetMinutes = resetMinutes(meter)
-        let resetText = resetMinutes.map { Double($0 * 60).printSecondsToHoursMinutesSeconds(short: true) } ?? "--"
+        let resetText = resetMinutes.map { Double($0 * 60).printSecondsToHoursMinutesSeconds(short: true) } ?? CodexQuotaDisplayText.missingValue
 
         return MenuBarDisplayModuleRender(
             id: id,
@@ -2254,9 +2254,9 @@ struct CodexStatsWidgetData: Equatable {
         case "Sign in to load":
             return "Sign in"
         case "Not loaded":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return text
         }
@@ -2421,7 +2421,7 @@ final class CodexStatsBatteryDetailsPairWidget: WidgetWrapper {
     }
 
     private static func measuredWidth(percentage: Double?, time: Int) -> CGFloat {
-        var value = "n/a"
+        var value = CodexQuotaDisplayText.missingValue
         if let percentage {
             value = "\(Int((percentage.rounded(toPlaces: 2)) * 100))%"
         }
@@ -2555,12 +2555,12 @@ final class CodexStatsMenuBar {
             widgets: types,
             mergeWidgets: false,
             text: "5H --",
-            percentText: "--",
+            percentText: CodexQuotaDisplayText.missingValue,
             percent: 0.5,
             percentage: nil,
             resetMinutes: nil,
             resetDate: nil,
-            resetText: "--"
+            resetText: CodexQuotaDisplayText.missingValue
         )
         setModules(types.isEmpty ? [] : [module])
     }
@@ -4010,7 +4010,7 @@ private extension Double {
         let (h, m) = self.secondsToHoursMinutesSeconds()
 
         if self == 0 || h < 0 || m < 0 {
-            return "n/a"
+            return CodexQuotaDisplayText.missingValue
         }
 
         let minutes = m > 9 ? "\(m)" : "0\(m)"

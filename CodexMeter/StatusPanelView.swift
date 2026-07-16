@@ -1,15 +1,30 @@
 import SwiftUI
 
+private enum StatusPanelTypography {
+    static let primarySize: CGFloat = 13
+    static let secondarySize: CGFloat = 11
+    static let auxiliarySize: CGFloat = 10
+
+    static let primary = Font.system(size: primarySize, weight: .regular)
+    static let primaryMedium = Font.system(size: primarySize, weight: .medium)
+    static let primaryEmphasized = Font.system(size: primarySize, weight: .semibold)
+    static let secondary = Font.system(size: secondarySize, weight: .regular)
+    static let secondaryEmphasized = Font.system(size: secondarySize, weight: .semibold)
+    static let auxiliary = Font.system(size: auxiliarySize, weight: .regular)
+    static let auxiliaryEmphasized = Font.system(size: auxiliarySize, weight: .semibold)
+}
+
 struct StatusPanelView: View {
     static let preferredWidth: CGFloat = 400
     static let outerCornerRadius: CGFloat = 14
-    fileprivate static let otherAccountRowHeight: CGFloat = 82
+    fileprivate static let contentHorizontalInset: CGFloat = 16
+    fileprivate static let otherAccountRowHeight: CGFloat = 90
 
     static func preferredSize(accountCount: Int) -> NSSize {
         let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 2))
         let height = min(
             508,
-            max(374, 255 + visibleOtherAccountCount * otherAccountRowHeight)
+            max(374, 223 + visibleOtherAccountCount * otherAccountRowHeight)
         )
         return NSSize(width: preferredWidth, height: height)
     }
@@ -23,13 +38,13 @@ struct StatusPanelView: View {
     @State private var isActionsMenuPresented = false
 
     private let onOpenSettings: () -> Void
-    private let onOpenAccountResetDetails: () -> Void
+    private let onOpenAccountResetDetails: (String) -> Void
     private let onQuit: () -> Void
 
     init(
         appCoordinator: AppCoordinator,
         onOpenSettings: @escaping () -> Void,
-        onOpenAccountResetDetails: @escaping () -> Void,
+        onOpenAccountResetDetails: @escaping (String) -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.appCoordinator = appCoordinator
@@ -45,10 +60,6 @@ struct StatusPanelView: View {
         VStack(spacing: 0) {
             accountSection
                 .fixedSize(horizontal: false, vertical: true)
-                .panelSectionSurface()
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
 
             Spacer(minLength: 0)
 
@@ -96,10 +107,12 @@ struct StatusPanelView: View {
             if let activeAccount = accountStore.activeAccount {
                 CurrentAccountRow(
                     email: CodexAccountDisplay.email(for: activeAccount),
-                    plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType)
+                    plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType),
+                    resetCredits: quotaStore.snapshot.displayResetCredits(),
+                    onOpenResetDetails: { onOpenAccountResetDetails(activeAccount.id) }
                 )
 
-                QuotaSummaryCard(snapshot: quotaStore.snapshot, onOpenDetails: onOpenAccountResetDetails)
+                QuotaSummaryCard(snapshot: quotaStore.snapshot)
             } else {
                 EmptyStateBlock(
                     title: "No saved accounts",
@@ -120,13 +133,13 @@ struct StatusPanelView: View {
                                 quota: quota,
                                 status: switchStatus(for: account),
                                 isSwitching: appCoordinator.switchingAccountID == account.id,
-                                isInteractionDisabled: appCoordinator.isSwitching
-                            ) {
-                                appCoordinator.switchToAccount(account)
-                            }
+                                isInteractionDisabled: appCoordinator.isSwitching,
+                                onSwitch: { appCoordinator.switchToAccount(account) },
+                                onOpenResetDetails: { onOpenAccountResetDetails(account.id) }
+                            )
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, Self.contentHorizontalInset)
                 }
                 .frame(height: accountListHeight)
             }
@@ -143,7 +156,7 @@ struct StatusPanelView: View {
 
             footerActions
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Self.contentHorizontalInset)
         .padding(.top, 8)
         .padding(.bottom, 10)
         .frame(minHeight: 54)
@@ -152,29 +165,33 @@ struct StatusPanelView: View {
     private func footerStatusView(_ status: PanelFooterStatus) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Image(systemName: status.systemImage)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: StatusPanelTypography.secondarySize, weight: .medium))
                 .foregroundStyle(
                     status.isEmphasized
                         ? status.color
-                        : Color.secondary.opacity(0.72)
+                        : Color.secondary.opacity(0.88)
                 )
                 .frame(width: 14, height: 14)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(status.title)
-                    .font(.system(size: 11.5, weight: status.isEmphasized ? .semibold : .regular))
+                    .font(
+                        status.isEmphasized
+                            ? StatusPanelTypography.secondaryEmphasized
+                            : StatusPanelTypography.secondary
+                    )
                     .foregroundStyle(
                         status.isEmphasized
                             ? status.color
-                            : Color.secondary.opacity(0.72)
+                            : Color.secondary.opacity(0.88)
                     )
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if let detail = status.detail {
                     Text(detail)
-                        .font(.system(size: 10.5, weight: .regular))
-                        .foregroundStyle(Color.secondary.opacity(0.62))
+                        .font(StatusPanelTypography.auxiliary)
+                        .foregroundStyle(Color.secondary.opacity(0.78))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -203,7 +220,7 @@ struct StatusPanelView: View {
                     }
 
                     Text(footerActionTitle)
-                        .font(.system(size: PanelFooterActionMetrics.titleFontSize, weight: .regular))
+                        .font(StatusPanelTypography.primary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
@@ -214,6 +231,7 @@ struct StatusPanelView: View {
             .disabled(isRefreshingAnyQuota)
             .help(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
             .accessibilityLabel(footerActionTitle)
+            .accessibilityHint(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
 
             actionsButton
         }
@@ -241,6 +259,7 @@ struct StatusPanelView: View {
         .keyboardShortcut("k", modifiers: .command)
         .help("Actions")
         .accessibilityLabel("Actions")
+        .accessibilityHint("Open account and app actions")
         .background(
             StatusPanelActionMenuPresenter(
                 isPresented: $isActionsMenuPresented,
@@ -542,7 +561,7 @@ private struct PlanBadge: View {
 
     var body: some View {
         Text(plan.displayName)
-            .font(.caption2.weight(.semibold))
+            .font(StatusPanelTypography.auxiliaryEmphasized)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -551,7 +570,7 @@ private struct PlanBadge: View {
     }
 
     static func preferredWidth(for plan: CodexPlan) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: StatusPanelTypography.auxiliarySize, weight: .semibold)
         let textWidth = (plan.displayName as NSString).size(withAttributes: [.font: font]).width
         return max(minimumColumnWidth, ceil(textWidth) + 12)
     }
@@ -560,6 +579,8 @@ private struct PlanBadge: View {
 private struct CurrentAccountRow: View {
     let email: String
     let plan: CodexPlan
+    let resetCredits: CodexResetCreditsSnapshot
+    let onOpenResetDetails: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -567,7 +588,7 @@ private struct CurrentAccountRow: View {
                 .fixedSize()
 
             Text(email)
-                .font(.subheadline.weight(.semibold))
+                .font(StatusPanelTypography.primaryEmphasized)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(email)
@@ -575,32 +596,26 @@ private struct CurrentAccountRow: View {
 
             Spacer(minLength: 8)
 
+            Button(action: onOpenResetDetails) {
+                CompactResetCreditsActionLabel(snapshot: resetCredits)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .layoutPriority(2)
+            .help("Open reset credit details in Settings")
+            .accessibilityHint("Opens this account's reset credit details in Settings")
+
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
+                .fixedSize()
+                .layoutPriority(3)
                 .help("Current account")
                 .accessibilityLabel("Current account")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, StatusPanelView.contentHorizontalInset)
         .frame(height: 54)
         .background(Color.accentColor.opacity(0.055))
-    }
-}
-
-private struct PanelSectionSurface: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.035 : 0.018),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.secondary.opacity(0.08), lineWidth: 0.6)
-            }
     }
 }
 
@@ -656,7 +671,6 @@ private enum PanelFooterActionMetrics {
     static let controlHeight: CGFloat = 28
     static let controlSpacing: CGFloat = 8
     static let controlHorizontalPadding: CGFloat = 10
-    static let titleFontSize: CGFloat = 13
     static let controlCornerRadius: CGFloat = controlHeight / 2
 }
 
@@ -719,7 +733,7 @@ private struct PanelFooterMenuLabel: View {
                 .frame(width: 13, height: 13)
 
             Text(title)
-                .font(.system(size: PanelFooterActionMetrics.titleFontSize, weight: .regular))
+                .font(StatusPanelTypography.primary)
                 .lineLimit(1)
         }
         .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
@@ -769,12 +783,27 @@ private struct PanelFooterControlBackground: View {
 }
 
 private struct PanelFooterFloatingSurfaceModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     func body(content: Content) -> some View {
         content
-            .glassEffect(
-                .regular,
-                in: .rect(cornerRadius: PanelFooterActionMetrics.groupHeight / 2)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.035),
+                in: RoundedRectangle(
+                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
+                    style: .continuous
+                )
             )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
+                    style: .continuous
+                )
+                .strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
+                    lineWidth: 0.6
+                )
+            }
             .contentShape(
                 RoundedRectangle(
                     cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
@@ -785,10 +814,6 @@ private struct PanelFooterFloatingSurfaceModifier: ViewModifier {
 }
 
 private extension View {
-    func panelSectionSurface() -> some View {
-        modifier(PanelSectionSurface())
-    }
-
     func quickPanelIconSurface(size: CGFloat, isPressed: Bool = false) -> some View {
         modifier(QuickPanelIconSurfaceModifier(size: size, isPressed: isPressed))
     }
@@ -800,7 +825,6 @@ private extension View {
 
 private struct QuotaSummaryCard: View {
     let snapshot: CodexQuotaSnapshot
-    let onOpenDetails: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -810,7 +834,7 @@ private struct QuotaSummaryCard: View {
                     .foregroundStyle(.secondary)
 
                 Text("Usage remaining")
-                    .font(.subheadline.weight(.semibold))
+                    .font(StatusPanelTypography.primaryEmphasized)
 
                 Spacer()
             }
@@ -820,15 +844,9 @@ private struct QuotaSummaryCard: View {
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.fiveHourMeter))
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
             }
-
-            Button(action: onOpenDetails) {
-                QuotaResetSummary(snapshot: snapshot.displayResetCredits())
-            }
-            .buttonStyle(.plain)
-            .help("Open reset credit details in Settings")
-            .padding(.top, 16)
         }
-        .padding(12)
+        .padding(.horizontal, StatusPanelView.contentHorizontalInset)
+        .padding(.vertical, 12)
     }
 }
 
@@ -852,7 +870,7 @@ private struct QuotaUsageRing: View {
                 }
 
                 Text(valueText)
-                    .font(.caption2.weight(.semibold))
+                    .font(StatusPanelTypography.secondaryEmphasized)
                     .foregroundStyle(valueColor)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -861,11 +879,11 @@ private struct QuotaUsageRing: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(meter.title == "5H" ? "5h" : "Week")
-                    .font(.caption.weight(.semibold))
+                    .font(StatusPanelTypography.secondaryEmphasized)
                     .lineLimit(1)
 
                 Text(resetText)
-                    .font(.caption2)
+                    .font(StatusPanelTypography.secondary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -875,6 +893,9 @@ private struct QuotaUsageRing: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(meter.title == "5H" ? "5 hour" : "Weekly") usage remaining")
+        .accessibilityValue(accessibilityValue)
     }
 
     private var valueText: String {
@@ -933,52 +954,27 @@ private struct QuotaUsageRing: View {
         return "\(meter.title): \(valueText) left, resets \(resetDate.formatted(date: .omitted, time: .standard))"
     }
 
+    private var accessibilityValue: String {
+        guard let remainingPercent = meter.remainingPercent else {
+            return meter.statusText
+        }
+
+        guard let resetDate = meter.resetDate else {
+            return "\(remainingPercent) percent remaining"
+        }
+
+        return "\(remainingPercent) percent remaining, resets \(resetDate.formatted(date: .abbreviated, time: .shortened))"
+    }
+
     private func compactStatus(_ text: String) -> String {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return text
         }
-    }
-}
-
-private struct QuotaResetSummary: View {
-    let snapshot: CodexResetCreditsSnapshot
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(valueText)
-                .font(.subheadline)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            if let expiryText {
-                Text(expiryText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-    }
-
-    private var valueText: String {
-        guard let count = snapshot.availableCount else {
-            return snapshot.statusText
-        }
-
-        return "\(count) reset\(count == 1 ? "" : "s") available"
-    }
-
-    private var expiryText: String? {
-        snapshot.nextExpiryDate.map { "Next \(QuotaResetDateText.compact($0))" }
     }
 }
 
@@ -1001,6 +997,7 @@ private struct SwitchAccountRow: View {
     let isSwitching: Bool
     let isInteractionDisabled: Bool
     let onSwitch: () -> Void
+    let onOpenResetDetails: () -> Void
 
     var body: some View {
         rowContent
@@ -1008,54 +1005,63 @@ private struct SwitchAccountRow: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 6) {
-                    PlanBadge(plan: plan)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                PlanBadge(plan: plan)
+                    .fixedSize()
+                    .frame(width: planColumnWidth, alignment: .leading)
+
+                Text(email)
+                    .font(StatusPanelTypography.primaryMedium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(email)
+                    .layoutPriority(1)
+
+                if showsInlineWarning {
+                    Image(systemName: status.symbolName)
+                        .font(StatusPanelTypography.auxiliaryEmphasized)
+                        .foregroundStyle(status.color)
                         .fixedSize()
-                        .frame(width: planColumnWidth, alignment: .leading)
-
-                    Text(email)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(email)
-                        .layoutPriority(1)
-
-                    if showsInlineWarning {
-                        Image(systemName: status.symbolName)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(status.color)
-                    }
+                        .layoutPriority(3)
+                        .accessibilityHidden(true)
                 }
 
-                quotaStrip
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 4)
 
-            switchAction
-                .frame(width: 30, height: 30)
+                Button(action: onOpenResetDetails) {
+                    CompactResetCreditsActionLabel(snapshot: quota.displayResetCredits())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .layoutPriority(2)
+                .help("Open reset credit details in Settings")
+                .accessibilityHint("Opens this account's reset credit details in Settings")
+
+                switchAction
+                    .frame(width: 30, height: 30)
+                    .fixedSize()
+                    .layoutPriority(3)
+            }
+
+            quotaStrip
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 7)
         .frame(height: StatusPanelView.otherAccountRowHeight)
         .contentShape(Rectangle())
         .overlay(alignment: .top) {
             Divider()
-                .padding(.horizontal, 4)
         }
     }
 
     private var quotaStrip: some View {
-        HStack(spacing: 0) {
-            AccountQuotaBadge(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
-
-            Divider()
-                .padding(.vertical, 6)
-
-            AccountQuotaBadge(label: "Week", snapshot: quota, meter: quota.weeklyMeter)
+        HStack(alignment: .top, spacing: 16) {
+            AccountQuotaMetric(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
+            AccountQuotaMetric(label: "Week", snapshot: quota, meter: quota.weeklyMeter)
         }
         .frame(maxWidth: .infinity)
+        .frame(height: 38)
     }
 
     @ViewBuilder
@@ -1075,23 +1081,15 @@ private struct SwitchAccountRow: View {
             .buttonStyle(QuickPanelIconButtonStyle(size: 30))
             .disabled(isInteractionDisabled)
             .help(switchActionHelp)
-            .accessibilityLabel(actionTitle)
+            .accessibilityLabel(switchAccessibilityLabel)
+            .accessibilityHint("Makes this the current account")
         } else {
             Image(systemName: status.symbolName)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(status.color)
                 .frame(width: 30, height: 30)
                 .help(status.title)
-                .accessibilityLabel(status.title)
-        }
-    }
-
-    private var actionTitle: String {
-        switch status {
-        case .refreshFailed:
-            return "Retry"
-        default:
-            return "Switch"
+                .accessibilityLabel("\(email), \(status.title)")
         }
     }
 
@@ -1100,7 +1098,16 @@ private struct SwitchAccountRow: View {
         case .refreshFailed:
             return "arrow.clockwise"
         default:
-            return "arrow.right"
+            return "arrow.left.arrow.right"
+        }
+    }
+
+    private var switchAccessibilityLabel: String {
+        switch status {
+        case .refreshFailed:
+            return "Retry switching to \(email)"
+        default:
+            return "Switch to \(email)"
         }
     }
 
@@ -1119,10 +1126,12 @@ private struct SwitchAccountRow: View {
 
     private var showsInlineWarning: Bool {
         switch status {
-        case .refreshFailed, .needsSignIn, .unknown:
+        case .refreshFailed:
             return true
         case .active, .ready, .needsRefresh:
             return quota.lastError != nil
+        case .needsSignIn, .unknown:
+            return false
         }
     }
 
@@ -1138,36 +1147,39 @@ private struct SwitchAccountRow: View {
     }
 }
 
-private struct AccountQuotaBadge: View {
+private struct AccountQuotaMetric: View {
     let label: String
     let snapshot: CodexQuotaSnapshot
     let meter: CodexQuotaMeterSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(label)
-                    .foregroundStyle(.secondary)
+                    .font(StatusPanelTypography.secondaryEmphasized)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: 6)
 
                 Text(valueText)
+                    .font(StatusPanelTypography.secondary)
                     .foregroundStyle(textColor)
                     .monospacedDigit()
             }
 
-            Text(subtitleText)
-                .font(.system(size: 9, weight: .regular))
+            AccountQuotaProgressBar(percent: displayMeter.remainingPercent)
+
+            Text(resetText)
+                .font(StatusPanelTypography.auxiliary)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .font(.caption2.weight(.semibold))
-        .lineLimit(1)
-        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 42, alignment: .leading)
+        .frame(height: 38, alignment: .top)
         .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) usage remaining")
+        .accessibilityValue(accessibilityValue)
     }
 
     private var displayMeter: CodexQuotaMeterSnapshot {
@@ -1196,16 +1208,12 @@ private struct AccountQuotaBadge: View {
         return .primary
     }
 
-    private var resetText: String? {
-        displayMeter.resetDate.map { QuotaResetDateText.compact($0) }
-    }
-
-    private var subtitleText: String {
-        if let resetText {
-            return resetText
+    private var resetText: String {
+        guard let resetDate = displayMeter.resetDate else {
+            return displayMeter.remainingPercent == nil ? displayMeter.statusText : "Reset pending"
         }
 
-        return displayMeter.remainingPercent == nil ? displayMeter.statusText : "Reset pending"
+        return "Resets \(QuotaResetDateText.compact(resetDate))"
     }
 
     private var helpText: String {
@@ -1216,15 +1224,119 @@ private struct AccountQuotaBadge: View {
         return "\(displayMeter.title): \(valueText) left, resets \(resetDate.formatted(date: .omitted, time: .standard))"
     }
 
+    private var accessibilityValue: String {
+        guard let remainingPercent = displayMeter.remainingPercent else {
+            return displayMeter.statusText
+        }
+
+        guard let resetDate = displayMeter.resetDate else {
+            return "\(remainingPercent) percent remaining"
+        }
+
+        return "\(remainingPercent) percent remaining, resets \(resetDate.formatted(date: .abbreviated, time: .shortened))"
+    }
+
     private func compactStatus(_ text: String) -> String {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return text
         }
+    }
+}
+
+private struct AccountQuotaProgressBar: View {
+    let percent: Int?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.14))
+
+                if let percent {
+                    Capsule()
+                        .fill(fillColor(for: percent))
+                        .frame(width: fillWidth(in: proxy.size.width, percent: percent))
+                }
+            }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+    }
+
+    private func fillColor(for percent: Int) -> Color {
+        if percent < 20 {
+            return .red
+        }
+
+        if percent < 50 {
+            return .orange
+        }
+
+        return .green
+    }
+
+    private func fillWidth(in width: CGFloat, percent: Int) -> CGFloat {
+        width * CGFloat(max(0, min(100, percent))) / 100
+    }
+}
+
+private struct CompactResetCreditsActionLabel: View {
+    let snapshot: CodexResetCreditsSnapshot
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(valueText)
+                    .font(StatusPanelTypography.secondaryEmphasized)
+                    .foregroundStyle(snapshot.availableCount == nil ? Color.secondary : Color.primary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+
+                Text(expiryText)
+                    .font(StatusPanelTypography.auxiliary)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+
+            Image(systemName: "chevron.right")
+                .font(StatusPanelTypography.auxiliaryEmphasized)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .frame(width: 78, height: 30, alignment: .trailing)
+        .contentShape(Rectangle())
+        .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reset credits")
+        .accessibilityValue(helpText)
+    }
+
+    private var valueText: String {
+        snapshot.availableCount.map { "\($0) Reset\($0 == 1 ? "" : "s")" }
+            ?? "\(CodexQuotaDisplayText.missingValue) Resets"
+    }
+
+    private var expiryText: String {
+        snapshot.nextExpiryDate.map { "Next \(QuotaResetDateText.compact($0))" }
+            ?? "Next \(CodexQuotaDisplayText.missingValue)"
+    }
+
+    private var helpText: String {
+        guard let count = snapshot.availableCount else {
+            return snapshot.statusText
+        }
+
+        guard let nextExpiryDate = snapshot.nextExpiryDate else {
+            return "\(count) resets available, none expiring"
+        }
+
+        return "\(count) resets available, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
     }
 }
 
@@ -1235,9 +1347,9 @@ private struct EmptyStateBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(StatusPanelTypography.primaryEmphasized)
             Text(subtitle)
-                .font(.caption)
+                .font(StatusPanelTypography.secondary)
                 .foregroundStyle(.secondary)
         }
         .padding(12)
@@ -1269,7 +1381,7 @@ private enum RelativeTimeFormatter {
     StatusPanelView(
         appCoordinator: AppCoordinator(),
         onOpenSettings: {},
-        onOpenAccountResetDetails: {},
+        onOpenAccountResetDetails: { _ in },
         onQuit: {}
     )
 }

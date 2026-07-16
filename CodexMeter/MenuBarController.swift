@@ -18,6 +18,7 @@ final class MenuBarController: NSObject {
         onQuit: @escaping () -> Void
     ) {
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.autosaveName = "CodexMeter.MainStatusItem"
         self.appCoordinator = appCoordinator
         self.panelController = panelController
         self.onOpenSettings = onOpenSettings

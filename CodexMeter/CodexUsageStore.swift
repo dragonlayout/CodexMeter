@@ -1,6 +1,10 @@
 import Combine
 import Foundation
 
+enum CodexQuotaDisplayText {
+    static let missingValue = "—"
+}
+
 struct CodexTokenCounts: Equatable {
     var input = 0
     var cachedInput = 0

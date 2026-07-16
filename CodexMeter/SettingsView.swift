@@ -1133,9 +1133,9 @@ private struct SettingsUsageLimitRow: View {
     private func compactStatus(_ text: String) -> String {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return text
         }
@@ -1383,9 +1383,9 @@ private struct SettingsQuotaCell: View {
     private func compactStatus(_ text: String) -> String {
         switch text {
         case "Sign in to load", "Not loaded", "Awaiting update":
-            return "--"
+            return CodexQuotaDisplayText.missingValue
         case "Unavailable", "Not available", "Not supported":
-            return "N/A"
+            return CodexQuotaDisplayText.missingValue
         default:
             return text
         }

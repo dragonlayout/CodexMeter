@@ -18,13 +18,14 @@ struct StatusPanelView: View {
     static let preferredWidth: CGFloat = 400
     static let outerCornerRadius: CGFloat = 14
     fileprivate static let contentHorizontalInset: CGFloat = 16
+    fileprivate static let currentAccountRowHeight: CGFloat = 54
     fileprivate static let otherAccountRowHeight: CGFloat = 90
 
     static func preferredSize(accountCount: Int) -> NSSize {
         let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 2))
         let height = min(
             508,
-            max(374, 223 + visibleOtherAccountCount * otherAccountRowHeight)
+            max(374, 252 + visibleOtherAccountCount * otherAccountRowHeight)
         )
         return NSSize(width: preferredWidth, height: height)
     }
@@ -107,12 +108,13 @@ struct StatusPanelView: View {
             if let activeAccount = accountStore.activeAccount {
                 CurrentAccountRow(
                     email: CodexAccountDisplay.email(for: activeAccount),
-                    plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType),
-                    resetCredits: quotaStore.snapshot.displayResetCredits(),
-                    onOpenResetDetails: { onOpenAccountResetDetails(activeAccount.id) }
+                    plan: CodexAccountDisplay.plan(for: activeAccount, quotaPlan: quotaStore.snapshot.planType)
                 )
 
-                QuotaSummaryCard(snapshot: quotaStore.snapshot)
+                QuotaSummaryCard(
+                    snapshot: quotaStore.snapshot,
+                    onOpenResetDetails: { onOpenAccountResetDetails(activeAccount.id) }
+                )
             } else {
                 EmptyStateBlock(
                     title: "No saved accounts",
@@ -579,8 +581,6 @@ private struct PlanBadge: View {
 private struct CurrentAccountRow: View {
     let email: String
     let plan: CodexPlan
-    let resetCredits: CodexResetCreditsSnapshot
-    let onOpenResetDetails: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -596,25 +596,15 @@ private struct CurrentAccountRow: View {
 
             Spacer(minLength: 8)
 
-            Button(action: onOpenResetDetails) {
-                CompactResetCreditsActionLabel(snapshot: resetCredits)
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .layoutPriority(2)
-            .help("Open reset credit details in Settings")
-            .accessibilityHint("Opens this account's reset credit details in Settings")
-
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .fixedSize()
-                .layoutPriority(3)
                 .help("Current account")
                 .accessibilityLabel("Current account")
         }
         .padding(.horizontal, StatusPanelView.contentHorizontalInset)
-        .frame(height: 54)
+        .frame(height: StatusPanelView.currentAccountRowHeight)
         .background(Color.accentColor.opacity(0.055))
     }
 }
@@ -825,6 +815,7 @@ private extension View {
 
 private struct QuotaSummaryCard: View {
     let snapshot: CodexQuotaSnapshot
+    let onOpenResetDetails: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -840,9 +831,13 @@ private struct QuotaSummaryCard: View {
             }
             .padding(.bottom, 12)
 
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.fiveHourMeter))
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
+                ResetCreditsRing(
+                    snapshot: snapshot.displayResetCredits(),
+                    onOpenResetDetails: onOpenResetDetails
+                )
             }
         }
         .padding(.horizontal, StatusPanelView.contentHorizontalInset)
@@ -854,7 +849,7 @@ private struct QuotaUsageRing: View {
     let meter: CodexQuotaMeterSnapshot
 
     var body: some View {
-        HStack(spacing: 9) {
+        VStack(alignment: .center, spacing: 4) {
             ZStack {
                 Circle()
                     .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
@@ -875,23 +870,19 @@ private struct QuotaUsageRing: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .frame(width: 50, height: 50)
+            .frame(width: 48, height: 48)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(meter.title == "5H" ? "5h" : "Week")
-                    .font(StatusPanelTypography.secondaryEmphasized)
-                    .lineLimit(1)
+            Text(meter.title == "5H" ? "5h" : "Week")
+                .font(StatusPanelTypography.secondaryEmphasized)
+                .lineLimit(1)
 
-                Text(resetText)
-                    .font(StatusPanelTypography.secondary)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
+            Text(resetText)
+                .font(StatusPanelTypography.auxiliary)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .top)
         .help(helpText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(meter.title == "5H" ? "5 hour" : "Weekly") usage remaining")
@@ -978,6 +969,109 @@ private struct QuotaUsageRing: View {
     }
 }
 
+private struct ResetCreditsRing: View {
+    private static let displayCapacity = 5
+
+    let snapshot: CodexResetCreditsSnapshot
+    let onOpenResetDetails: () -> Void
+
+    var body: some View {
+        Button(action: onOpenResetDetails) {
+            VStack(alignment: .center, spacing: 4) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
+
+                    if let ringPercent {
+                        Circle()
+                            .trim(from: 0, to: CGFloat(ringPercent) / 100)
+                            .stroke(
+                                ringColor,
+                                style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                    }
+
+                    Text(valueText)
+                        .font(StatusPanelTypography.secondaryEmphasized)
+                        .foregroundStyle(valueColor)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .frame(width: 48, height: 48)
+
+                Text("Resets")
+                    .font(StatusPanelTypography.secondaryEmphasized)
+                    .lineLimit(1)
+
+                Text(expiryText)
+                    .font(StatusPanelTypography.auxiliary)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reset credits")
+        .accessibilityHint("Opens this account's reset credit details in Settings")
+        .accessibilityValue(helpText)
+    }
+
+    private var valueText: String {
+        snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue
+    }
+
+    private var ringPercent: Int? {
+        snapshot.availableCount.map {
+            min(100, max(0, $0) * 100 / Self.displayCapacity)
+        }
+    }
+
+    private var ringColor: Color {
+        guard let ringPercent else {
+            return .secondary
+        }
+
+        if ringPercent < 20 {
+            return .red
+        }
+
+        if ringPercent < 50 {
+            return .orange
+        }
+
+        return .green
+    }
+
+    private var valueColor: Color {
+        snapshot.availableCount == nil ? .secondary : ringColor
+    }
+
+    private var expiryText: String {
+        if let nextExpiryDate = snapshot.nextExpiryDate {
+            return "Next expires \(QuotaResetDateText.compact(nextExpiryDate))"
+        }
+
+        return snapshot.availableCount == nil ? snapshot.statusText : "No credits expiring"
+    }
+
+    private var helpText: String {
+        guard let count = snapshot.availableCount else {
+            return snapshot.statusText
+        }
+
+        guard let nextExpiryDate = snapshot.nextExpiryDate else {
+            return "\(count) resets available, none expiring"
+        }
+
+        return "\(count) resets available, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
+    }
+}
+
 private enum QuotaResetDateText {
     static func compact(_ date: Date, now: Date = Date()) -> String {
         if Calendar.current.isDate(date, inSameDayAs: now) {
@@ -1023,25 +1117,14 @@ private struct SwitchAccountRow: View {
                         .font(StatusPanelTypography.auxiliaryEmphasized)
                         .foregroundStyle(status.color)
                         .fixedSize()
-                        .layoutPriority(3)
                         .accessibilityHidden(true)
                 }
 
                 Spacer(minLength: 4)
 
-                Button(action: onOpenResetDetails) {
-                    CompactResetCreditsActionLabel(snapshot: quota.displayResetCredits())
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .layoutPriority(2)
-                .help("Open reset credit details in Settings")
-                .accessibilityHint("Opens this account's reset credit details in Settings")
-
                 switchAction
                     .frame(width: 30, height: 30)
                     .fixedSize()
-                    .layoutPriority(3)
             }
 
             quotaStrip
@@ -1056,9 +1139,13 @@ private struct SwitchAccountRow: View {
     }
 
     private var quotaStrip: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: 10) {
             AccountQuotaMetric(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
             AccountQuotaMetric(label: "Week", snapshot: quota, meter: quota.weeklyMeter)
+            AccountResetCreditsMetric(
+                snapshot: quota.displayResetCredits(),
+                onOpenResetDetails: onOpenResetDetails
+            )
         }
         .frame(maxWidth: .infinity)
         .frame(height: 38)
@@ -1285,17 +1372,29 @@ private struct AccountQuotaProgressBar: View {
     }
 }
 
-private struct CompactResetCreditsActionLabel: View {
+private struct AccountResetCreditsMetric: View {
+    private static let displayCapacity = 5
+
     let snapshot: CodexResetCreditsSnapshot
+    let onOpenResetDetails: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(valueText)
-                    .font(StatusPanelTypography.secondaryEmphasized)
-                    .foregroundStyle(snapshot.availableCount == nil ? Color.secondary : Color.primary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+        Button(action: onOpenResetDetails) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Resets")
+                        .font(StatusPanelTypography.secondaryEmphasized)
+
+                    Spacer(minLength: 6)
+
+                    Text(valueText)
+                        .font(StatusPanelTypography.secondary)
+                        .foregroundStyle(valueColor)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+
+                AccountQuotaProgressBar(percent: barPercent)
 
                 Text(expiryText)
                     .font(StatusPanelTypography.auxiliary)
@@ -1303,28 +1402,38 @@ private struct CompactResetCreditsActionLabel: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-
-            Image(systemName: "chevron.right")
-                .font(StatusPanelTypography.auxiliaryEmphasized)
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 38, alignment: .top)
+            .contentShape(Rectangle())
         }
-        .frame(width: 78, height: 30, alignment: .trailing)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
         .help(helpText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Reset credits")
+        .accessibilityHint("Opens this account's reset credit details in Settings")
         .accessibilityValue(helpText)
     }
 
     private var valueText: String {
-        snapshot.availableCount.map { "\($0) Reset\($0 == 1 ? "" : "s")" }
-            ?? "\(CodexQuotaDisplayText.missingValue) Resets"
+        snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue
+    }
+
+    private var valueColor: Color {
+        snapshot.availableCount == nil ? .secondary : .primary
+    }
+
+    private var barPercent: Int? {
+        snapshot.availableCount.map {
+            min(100, max(0, $0) * 100 / Self.displayCapacity)
+        }
     }
 
     private var expiryText: String {
-        snapshot.nextExpiryDate.map { "Next \(QuotaResetDateText.compact($0))" }
-            ?? "Next \(CodexQuotaDisplayText.missingValue)"
+        if let nextExpiryDate = snapshot.nextExpiryDate {
+            return "Next expires \(QuotaResetDateText.compact(nextExpiryDate))"
+        }
+
+        return snapshot.availableCount == nil ? snapshot.statusText : "No credits expiring"
     }
 
     private var helpText: String {

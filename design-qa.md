@@ -5,6 +5,7 @@
   - `/var/folders/n3/7nlggx0x4p38w9_blxkf6sqh0000gn/T/codex-clipboard-5f61d6c8-6c98-4896-ab29-40f44b093c8b.png`
   - `/var/folders/n3/7nlggx0x4p38w9_blxkf6sqh0000gn/T/codex-clipboard-d9ffdb1f-a71d-4f52-b213-9fffac0aad4c.png`
   - `/var/folders/n3/7nlggx0x4p38w9_blxkf6sqh0000gn/T/codex-clipboard-5e29f165-7c7f-418b-89dd-45169f25e310.png`
+  - `/var/folders/n3/7nlggx0x4p38w9_blxkf6sqh0000gn/T/codex-clipboard-21ad03c2-ede5-45fe-8f05-3f8a4e022bf7.png`
 - Implementation screenshots:
   - Default state: `/Users/chenlong/.codex/visualizations/2026/07/16/019f69db-4094-7672-b17e-f2aeac80e933/codexmeter-reset-unified-default.jpeg`
   - Ring point tooltip and button hover: `/Users/chenlong/.codex/visualizations/2026/07/16/019f69db-4094-7672-b17e-f2aeac80e933/codexmeter-reset-tooltip-button-hover.jpeg`
@@ -22,6 +23,7 @@
 - The current-account Reset ring no longer draws a colored progress segment. It uses the same encoding as the linear timelines: gray track, nearest expiration point red, all later points gray.
 - Hovering any Reset point enlarges the point and shows the shared Codex-style tooltip without a shortcut badge. A single point shows its exact date and time; clustered points list every represented expiration.
 - Action buttons now match the supplied Codex states: transparent at rest, low-emphasis icon, then an obvious light-gray rounded-square surface and stronger icon on hover. Pressed and selected states deepen the same surface rather than introducing a different shape.
+- Button tooltips dismiss as soon as the button is clicked or invoked by its keyboard shortcut. Hover/selected styling remains visible, and the tooltip becomes eligible again only after the pointer exits and re-enters the button.
 
 ### Required fidelity surfaces
 
@@ -38,12 +40,15 @@
 - Ring and linear marker tooltips were captured separately; neither clips at the right panel edge.
 - Default and hovered Actions states were captured against the supplied Codex references. Refresh and account-switch buttons share the same style.
 - Native app build completes successfully. Browser console checks are not applicable to this SwiftUI panel.
+- The Actions button was activated with both a pointer click and `⌘K`; both opened the native action menu without leaving the button tooltip active. Escape returned to the panel between activations.
+- Tooltip suppression is scoped to an already-hovered button, so invoking a shortcut while the pointer is elsewhere does not incorrectly suppress that button's next hover.
 
 ## Comparison history
 
 - Pass 1 — P2: the first ring tooltip was centered over a point in the rightmost column and clipped beyond the panel's trailing edge.
 - Fix: anchored Reset tooltips by their trailing edge while preserving the above-point position and scale transition.
 - Pass 2 — passed: ring and linear tooltip captures remain within the panel; the enlarged red point is visible, and the default/hover button states clearly differ.
+- Pass 3 — passed: click and keyboard activation both transition the Actions button into its native menu state while dismissing the hover tooltip; no static layout, typography, color, asset, or copy regression was introduced.
 
 ## Implementation checklist
 
@@ -52,6 +57,7 @@
 - [x] Replace native point help with the shared custom tooltip.
 - [x] Preserve point enlargement and grouped-expiration details.
 - [x] Match Codex's transparent-default and rounded-hover button states.
+- [x] Dismiss button tooltips after click or keyboard activation until the pointer leaves.
 - [x] Verify default and hover states in the rendered native panel.
 
 final result: passed

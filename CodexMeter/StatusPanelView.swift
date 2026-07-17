@@ -688,6 +688,7 @@ private struct QuickPanelIconButtonStyleBody: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
+    @State private var isTooltipSuppressed = false
 
     var body: some View {
         configuration.label
@@ -701,7 +702,7 @@ private struct QuickPanelIconButtonStyleBody: View {
                 )
             )
             .overlay {
-                if isHovering, let tooltip {
+                if shouldShowTooltip, let tooltip {
                     QuickPanelTooltip(content: tooltip)
                         .offset(tooltipOffset)
                         .transition(
@@ -720,18 +721,40 @@ private struct QuickPanelIconButtonStyleBody: View {
                 )
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .zIndex(isHovering ? 10 : 0)
+            .zIndex(shouldShowTooltip ? 10 : 0)
             .onHover { hovering in
                 isHovering = isEnabled && hovering
+
+                if !hovering {
+                    isTooltipSuppressed = false
+                }
+            }
+            .onChange(of: configuration.isPressed) {
+                if configuration.isPressed && isHovering {
+                    isTooltipSuppressed = true
+                }
+            }
+            .onChange(of: isSelected) {
+                if isSelected && isHovering {
+                    isTooltipSuppressed = true
+                }
             }
             .onChange(of: isEnabled) {
                 if !isEnabled {
+                    if isHovering {
+                        isTooltipSuppressed = true
+                    }
+
                     isHovering = false
                 }
             }
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.12), value: isHovering)
             .animation(.easeOut(duration: 0.12), value: isSelected)
+    }
+
+    private var shouldShowTooltip: Bool {
+        isEnabled && isHovering && !isTooltipSuppressed
     }
 
     private var tooltipOffset: CGSize {

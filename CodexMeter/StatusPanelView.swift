@@ -18,14 +18,14 @@ struct StatusPanelView: View {
     static let preferredWidth: CGFloat = 400
     static let outerCornerRadius: CGFloat = 14
     fileprivate static let contentHorizontalInset: CGFloat = 16
-    fileprivate static let currentAccountRowHeight: CGFloat = 54
-    fileprivate static let otherAccountRowHeight: CGFloat = 90
+    fileprivate static let currentAccountRowHeight: CGFloat = 58
+    fileprivate static let otherAccountRowHeight: CGFloat = 96
 
     static func preferredSize(accountCount: Int) -> NSSize {
         let visibleOtherAccountCount = CGFloat(min(max(0, accountCount - 1), 2))
         let height = min(
-            508,
-            max(374, 252 + visibleOtherAccountCount * otherAccountRowHeight)
+            532,
+            max(398, 264 + visibleOtherAccountCount * otherAccountRowHeight)
         )
         return NSSize(width: preferredWidth, height: height)
     }
@@ -163,7 +163,7 @@ struct StatusPanelView: View {
         .padding(.horizontal, Self.contentHorizontalInset)
         .padding(.top, 8)
         .padding(.bottom, 10)
-        .frame(minHeight: 54)
+        .frame(minHeight: 58)
     }
 
     private func footerStatusView(_ status: PanelFooterStatus) -> some View {
@@ -201,47 +201,47 @@ struct StatusPanelView: View {
                 }
             }
         }
-        .frame(minHeight: PanelFooterActionMetrics.groupHeight)
+        .frame(minHeight: QuickPanelActionMetrics.buttonSize)
         .layoutPriority(1)
-        .help(status.helpText)
     }
 
     private var footerActions: some View {
-        HStack(spacing: PanelFooterActionMetrics.controlSpacing) {
+        HStack(spacing: QuickPanelActionMetrics.spacing) {
             Button {
                 isActionsMenuPresented = false
                 appCoordinator.refreshQuotaState()
             } label: {
-                HStack(spacing: 6) {
-                    if isRefreshingAnyQuota {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 13, height: 13)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 13, height: 13)
-                    }
-
-                    Text(footerActionTitle)
-                        .font(StatusPanelTypography.primary)
-                        .lineLimit(1)
+                if isRefreshingAnyQuota {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(
+                            width: QuickPanelActionMetrics.iconSize,
+                            height: QuickPanelActionMetrics.iconSize
+                        )
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(
+                            width: QuickPanelActionMetrics.iconSize,
+                            height: QuickPanelActionMetrics.iconSize
+                        )
                 }
-                .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
-                .frame(height: PanelFooterActionMetrics.controlHeight)
             }
-            .buttonStyle(PanelFooterActionButtonStyle())
+            .buttonStyle(
+                QuickPanelIconButtonStyle(
+                    tooltip: QuickPanelTooltipContent(
+                        title: "Refresh",
+                        shortcut: "⌘R"
+                    )
+                )
+            )
             .keyboardShortcut("r", modifiers: .command)
             .disabled(isRefreshingAnyQuota)
-            .help(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
             .accessibilityLabel(footerActionTitle)
             .accessibilityHint(quotaRefreshSettingsStore.configuration.manualScope.refreshButtonTitle)
 
             actionsButton
         }
-        .padding(.horizontal, PanelFooterActionMetrics.groupHorizontalPadding)
-        .frame(height: PanelFooterActionMetrics.groupHeight)
-        .panelFooterFloatingSurface()
         .fixedSize()
     }
 
@@ -249,19 +249,24 @@ struct StatusPanelView: View {
         Button {
             isActionsMenuPresented.toggle()
         } label: {
-            PanelFooterMenuLabel(
-                title: "Actions",
-                systemImage: "gearshape"
-            )
+            Image(systemName: "gearshape")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(
+                    width: QuickPanelActionMetrics.iconSize,
+                    height: QuickPanelActionMetrics.iconSize
+                )
         }
         .buttonStyle(
-            PanelFooterActionButtonStyle(
+            QuickPanelIconButtonStyle(
                 isSelected: isActionsMenuPresented,
-                cornerRadius: PanelFooterActionMetrics.controlCornerRadius
+                tooltip: QuickPanelTooltipContent(
+                    title: "Actions",
+                    shortcut: "⌘K"
+                ),
+                tooltipPlacement: .aboveTrailingEdge
             )
         )
         .keyboardShortcut("k", modifiers: .command)
-        .help("Actions")
         .accessibilityLabel("Actions")
         .accessibilityHint("Open account and app actions")
         .background(
@@ -345,8 +350,7 @@ struct StatusPanelView: View {
                 detail: detail,
                 systemImage: "arrow.triangle.2.circlepath",
                 color: Color.accentColor,
-                isEmphasized: false,
-                helpText: "Refreshing quota data"
+                isEmphasized: false
             )
         }
 
@@ -359,8 +363,7 @@ struct StatusPanelView: View {
                 detail: detail,
                 systemImage: "exclamationmark.triangle.fill",
                 color: .orange,
-                isEmphasized: true,
-                helpText: error
+                isEmphasized: true
             )
         }
 
@@ -371,8 +374,7 @@ struct StatusPanelView: View {
                 detail: compactFooterText(error),
                 systemImage: isAccountRefreshError ? "exclamationmark.triangle.fill" : "xmark.octagon.fill",
                 color: isAccountRefreshError ? .orange : .red,
-                isEmphasized: true,
-                helpText: error
+                isEmphasized: true
             )
         }
 
@@ -383,8 +385,7 @@ struct StatusPanelView: View {
                 detail: nil,
                 systemImage: isInProgress ? "clock.arrow.circlepath" : "checkmark.circle.fill",
                 color: isInProgress ? Color.accentColor : .green,
-                isEmphasized: false,
-                helpText: message
+                isEmphasized: false
             )
         }
 
@@ -394,8 +395,7 @@ struct StatusPanelView: View {
                 detail: nil,
                 systemImage: "clock",
                 color: .secondary,
-                isEmphasized: false,
-                helpText: "Last successful refresh: \(latest.formatted(date: .abbreviated, time: .standard))"
+                isEmphasized: false
             )
         }
 
@@ -405,8 +405,7 @@ struct StatusPanelView: View {
                 detail: nil,
                 systemImage: "clock",
                 color: .secondary,
-                isEmphasized: false,
-                helpText: "No successful quota refresh yet"
+                isEmphasized: false
             )
         }
 
@@ -415,8 +414,7 @@ struct StatusPanelView: View {
             detail: nil,
             systemImage: "clock",
             color: .secondary,
-            isEmphasized: false,
-            helpText: "Quota data has not been refreshed"
+            isEmphasized: false
         )
     }
 
@@ -453,18 +451,15 @@ struct StatusPanelView: View {
 
     private var resetExpiryScale: ResetExpiryTimelineScale {
         let now = Date()
-        let activeDates = ResetExpiryTimeline
-            .nextExpiryDate(for: quotaStore.snapshot.displayResetCredits(), now: now)
-            .map { [$0] } ?? []
-        let otherDates = otherAccounts.compactMap {
-            ResetExpiryTimeline.nextExpiryDate(
-                for: quotaSnapshot(for: $0).displayResetCredits(),
-                now: now
-            )
+        let snapshots = [quotaStore.snapshot.displayResetCredits()] + otherAccounts.map {
+            quotaSnapshot(for: $0).displayResetCredits()
+        }
+        let expiryDates = snapshots.flatMap {
+            ResetExpiryTimeline.expiryDates(for: $0, now: now)
         }
 
         return ResetExpiryTimelineScale.adaptive(
-            expiryDates: activeDates + otherDates,
+            expiryDates: expiryDates,
             now: now
         )
     }
@@ -573,7 +568,6 @@ private struct PanelFooterStatus {
     let systemImage: String
     let color: Color
     let isEmphasized: Bool
-    let helpText: String
 }
 
 private struct PlanBadge: View {
@@ -611,7 +605,6 @@ private struct CurrentAccountRow: View {
                 .font(StatusPanelTypography.primaryEmphasized)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(email)
                 .layoutPriority(1)
 
             Spacer(minLength: 8)
@@ -620,7 +613,6 @@ private struct CurrentAccountRow: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .fixedSize()
-                .help("Current account")
                 .accessibilityLabel("Current account")
         }
         .padding(.horizontal, StatusPanelView.contentHorizontalInset)
@@ -629,98 +621,106 @@ private struct CurrentAccountRow: View {
     }
 }
 
-private struct QuickPanelIconSurfaceModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
+private enum QuickPanelActionMetrics {
+    static let buttonSize: CGFloat = 32
+    static let iconSize: CGFloat = 12
+    static let spacing: CGFloat = 8
+}
 
-    let size: CGFloat
-    let isPressed: Bool
+private struct QuickPanelTooltipContent {
+    let title: String
+    let details: [String]
+    let shortcut: String?
 
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(Color.primary.opacity(isPressed ? 0.72 : 0.88))
-            .frame(width: size, height: size)
-            .background(
-                Color(nsColor: .controlBackgroundColor)
-                    .opacity(backgroundOpacity),
-                in: Circle()
-            )
-            .overlay {
-                Circle()
-                    .strokeBorder(borderColor, lineWidth: 0.7)
-            }
-            .contentShape(Circle())
-            .scaleEffect(isPressed ? 0.94 : 1)
-            .animation(.easeOut(duration: 0.12), value: isPressed)
+    init(
+        title: String,
+        details: [String] = [],
+        shortcut: String? = nil
+    ) {
+        self.title = title
+        self.details = details
+        self.shortcut = shortcut
     }
+}
 
-    private var backgroundOpacity: Double {
-        if colorScheme == .dark {
-            return isPressed ? 0.72 : 0.52
-        }
-
-        return isPressed ? 0.86 : 0.68
-    }
-
-    private var borderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : Color.white.opacity(0.52)
-    }
+private enum QuickPanelTooltipPlacement {
+    case above
+    case aboveTrailingEdge
+    case leading
 }
 
 private struct QuickPanelIconButtonStyle: ButtonStyle {
     let size: CGFloat
+    let isSelected: Bool
+    let tooltip: QuickPanelTooltipContent?
+    let tooltipPlacement: QuickPanelTooltipPlacement
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .quickPanelIconSurface(size: size, isPressed: configuration.isPressed)
+    init(
+        size: CGFloat = QuickPanelActionMetrics.buttonSize,
+        isSelected: Bool = false,
+        tooltip: QuickPanelTooltipContent? = nil,
+        tooltipPlacement: QuickPanelTooltipPlacement = .above
+    ) {
+        self.size = size
+        self.isSelected = isSelected
+        self.tooltip = tooltip
+        self.tooltipPlacement = tooltipPlacement
     }
-}
-
-private enum PanelFooterActionMetrics {
-    static let groupHeight: CGFloat = 36
-    static let groupHorizontalPadding: CGFloat = 4
-    static let controlHeight: CGFloat = 28
-    static let controlSpacing: CGFloat = 8
-    static let controlHorizontalPadding: CGFloat = 10
-    static let controlCornerRadius: CGFloat = controlHeight / 2
-}
-
-private struct PanelFooterActionButtonStyle: ButtonStyle {
-    var isSelected = false
-    var cornerRadius: CGFloat = PanelFooterActionMetrics.controlCornerRadius
 
     func makeBody(configuration: Configuration) -> some View {
-        PanelFooterActionButtonStyleBody(
+        QuickPanelIconButtonStyleBody(
             configuration: configuration,
+            size: size,
             isSelected: isSelected,
-            cornerRadius: cornerRadius
+            tooltip: tooltip,
+            tooltipPlacement: tooltipPlacement
         )
     }
 }
 
-private struct PanelFooterActionButtonStyleBody: View {
+private struct QuickPanelIconButtonStyleBody: View {
     let configuration: ButtonStyle.Configuration
+    let size: CGFloat
     let isSelected: Bool
-    let cornerRadius: CGFloat
+    let tooltip: QuickPanelTooltipContent?
+    let tooltipPlacement: QuickPanelTooltipPlacement
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
     var body: some View {
         configuration.label
-            .foregroundStyle(Color.primary.opacity(isEnabled ? 0.92 : 0.4))
-            .background {
-                PanelFooterControlBackground(
-                    isSelected: isEnabled && (isSelected || configuration.isPressed),
-                    isHovering: isEnabled && isHovering,
-                    cornerRadius: cornerRadius
-                )
-            }
-            .contentShape(
-                RoundedRectangle(
-                    cornerRadius: cornerRadius,
+            .foregroundStyle(Color.primary.opacity(foregroundOpacity))
+            .frame(width: size, height: size)
+            .background(
+                backgroundColor,
+                in: RoundedRectangle(
+                    cornerRadius: size * 0.31,
                     style: .continuous
                 )
             )
+            .overlay {
+                if isHovering, let tooltip {
+                    QuickPanelTooltip(content: tooltip)
+                        .offset(tooltipOffset)
+                        .transition(
+                            .opacity.combined(
+                                with: .scale(scale: 0.96, anchor: tooltipTransitionAnchor)
+                            )
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(
+                RoundedRectangle(
+                    cornerRadius: size * 0.31,
+                    style: .continuous
+                )
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .zIndex(isHovering ? 10 : 0)
             .onHover { hovering in
                 isHovering = isEnabled && hovering
             }
@@ -729,107 +729,125 @@ private struct PanelFooterActionButtonStyleBody: View {
                     isHovering = false
                 }
             }
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: isSelected)
     }
-}
 
-private struct PanelFooterMenuLabel: View {
-    let title: String
-    let systemImage: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 13, height: 13)
-
-            Text(title)
-                .font(StatusPanelTypography.primary)
-                .lineLimit(1)
+    private var tooltipOffset: CGSize {
+        switch tooltipPlacement {
+        case .above:
+            return CGSize(width: 0, height: -(size / 2 + 23))
+        case .aboveTrailingEdge:
+            return CGSize(width: -24, height: -(size / 2 + 23))
+        case .leading:
+            return CGSize(width: -(size / 2 + 58), height: 0)
         }
-        .padding(.horizontal, PanelFooterActionMetrics.controlHorizontalPadding)
-        .frame(height: PanelFooterActionMetrics.controlHeight)
+    }
+
+    private var tooltipTransitionAnchor: UnitPoint {
+        switch tooltipPlacement {
+        case .above:
+            return .bottom
+        case .aboveTrailingEdge:
+            return .bottomTrailing
+        case .leading:
+            return .trailing
+        }
+    }
+
+    private var foregroundOpacity: Double {
+        if !isEnabled {
+            return 0.36
+        }
+
+        if configuration.isPressed {
+            return 0.72
+        }
+
+        if isSelected || isHovering {
+            return 0.86
+        }
+
+        return 0.58
+    }
+
+    private var backgroundColor: Color {
+        if !isEnabled {
+            return .clear
+        }
+
+        if configuration.isPressed {
+            return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10)
+        }
+
+        if isSelected {
+            return Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08)
+        }
+
+        if isHovering {
+            return Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+        }
+
+        return .clear
     }
 }
 
-private struct PanelFooterControlBackground: View {
-    let isSelected: Bool
-    let isHovering: Bool
-    let cornerRadius: CGFloat
+private struct QuickPanelTooltip: View {
+    let content: QuickPanelTooltipContent
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if isSelected || isHovering {
-            RoundedRectangle(
-                cornerRadius: cornerRadius,
-                style: .continuous
-            )
-            .fill(fillColor)
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(
-                        cornerRadius: cornerRadius,
-                        style: .continuous
-                    )
-                    .strokeBorder(highlightColor, lineWidth: 0.6)
-                    .blendMode(.screen)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(content.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if let shortcut = content.shortcut {
+                    Text(shortcut)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.82))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(
+                            Color.secondary.opacity(colorScheme == .dark ? 0.18 : 0.10),
+                            in: Capsule()
+                        )
                 }
             }
-            .padding(.horizontal, 1)
-        }
-    }
 
-    private var fillColor: Color {
-        if isSelected {
-            return Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.12)
-        }
-
-        return Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.065)
-    }
-
-    private var highlightColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.16 : 0.50)
-    }
-}
-
-private struct PanelFooterFloatingSurfaceModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.035),
-                in: RoundedRectangle(
-                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
-                    style: .continuous
-                )
-            )
-            .overlay {
-                RoundedRectangle(
-                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
-                    style: .continuous
-                )
-                .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055),
-                    lineWidth: 0.6
-                )
+            ForEach(content.details.indices, id: \.self) { index in
+                Text(content.details[index])
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
-            .contentShape(
-                RoundedRectangle(
-                    cornerRadius: PanelFooterActionMetrics.groupHeight / 2,
-                    style: .continuous
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: 32)
+        .background(
+            Color(nsColor: .windowBackgroundColor).opacity(0.98),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.08),
+                    lineWidth: 0.7
                 )
-            )
-    }
-}
-
-private extension View {
-    func quickPanelIconSurface(size: CGFloat, isPressed: Bool = false) -> some View {
-        modifier(QuickPanelIconSurfaceModifier(size: size, isPressed: isPressed))
-    }
-
-    func panelFooterFloatingSurface() -> some View {
-        modifier(PanelFooterFloatingSurfaceModifier())
+        }
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.12),
+            radius: 6,
+            y: 2
+        )
+        .fixedSize()
     }
 }
 
@@ -863,7 +881,7 @@ private struct QuotaSummaryCard: View {
             }
         }
         .padding(.horizontal, StatusPanelView.contentHorizontalInset)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
     }
 }
 
@@ -905,7 +923,6 @@ private struct QuotaUsageRing: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .help(helpText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(meter.title == "5H" ? "5 hour" : "Weekly") usage remaining")
         .accessibilityValue(accessibilityValue)
@@ -957,14 +974,6 @@ private struct QuotaUsageRing: View {
         }
 
         return .green
-    }
-
-    private var helpText: String {
-        guard let resetDate = meter.resetDate else {
-            return "\(meter.title): \(valueText)"
-        }
-
-        return "\(meter.title): \(valueText) left, resets \(resetDate.formatted(date: .omitted, time: .standard))"
     }
 
     private var accessibilityValue: String {
@@ -1023,43 +1032,100 @@ private struct ResetExpiryTimelineScale: Equatable {
     func fraction(until date: Date, now: Date) -> CGFloat {
         CGFloat(max(0, min(1, date.timeIntervalSince(now) / duration)))
     }
+
+    var displayName: String {
+        switch duration {
+        case Self.day:
+            return "24 hours"
+        case Self.week:
+            return "7 days"
+        case Self.month:
+            return "30 days"
+        default:
+            return "90 days"
+        }
+    }
+}
+
+private struct ResetExpiryTimelineMarkerGroup: Identifiable {
+    let id: Date
+    let fraction: CGFloat
+    let expiryDates: [Date]
+    let isNearest: Bool
+
+    var count: Int {
+        expiryDates.count
+    }
 }
 
 private enum ResetExpiryTimeline {
     private static let day: TimeInterval = 24 * 60 * 60
 
-    static func nextExpiryDate(for snapshot: CodexResetCreditsSnapshot, now: Date) -> Date? {
-        if let nearest = snapshot.expiryDates
+    static func expiryDates(for snapshot: CodexResetCreditsSnapshot, now: Date) -> [Date] {
+        let futureDates = snapshot.expiryDates
             .filter({ $0 > now })
-            .min()
-        {
-            return nearest
+            .sorted()
+
+        if !futureDates.isEmpty {
+            return futureDates
         }
 
         guard let nextExpiryDate = snapshot.nextExpiryDate,
               nextExpiryDate > now
         else {
-            return nil
+            return []
         }
 
-        return nextExpiryDate
+        return [nextExpiryDate]
     }
 
-    static func urgencyColor(for date: Date?, now: Date) -> Color {
-        guard let date else {
-            return .secondary
+    static func nextExpiryDate(for snapshot: CodexResetCreditsSnapshot, now: Date) -> Date? {
+        expiryDates(for: snapshot, now: now).first
+    }
+
+    static func markerGroups(
+        for snapshot: CodexResetCreditsSnapshot,
+        scale: ResetExpiryTimelineScale,
+        now: Date,
+        minimumFractionSpacing: CGFloat
+    ) -> [ResetExpiryTimelineMarkerGroup] {
+        let points = expiryDates(for: snapshot, now: now).map {
+            (date: $0, fraction: scale.fraction(until: $0, now: now))
         }
 
-        let interval = date.timeIntervalSince(now)
-        if interval <= day {
-            return .red
+        guard !points.isEmpty else {
+            return []
         }
 
-        if interval <= 3 * day {
-            return .orange
+        let spacing = max(0, minimumFractionSpacing)
+        var clusters: [[(date: Date, fraction: CGFloat)]] = []
+
+        for point in points {
+            if let firstPoint = clusters.last?.first,
+               point.fraction - firstPoint.fraction <= spacing
+            {
+                clusters[clusters.count - 1].append(point)
+            } else {
+                clusters.append([point])
+            }
         }
 
-        return .green
+        return clusters.enumerated().map { index, cluster in
+            let fraction: CGFloat
+            if index == 0 {
+                fraction = cluster[0].fraction
+            } else {
+                fraction = cluster.reduce(CGFloat.zero) { $0 + $1.fraction }
+                    / CGFloat(cluster.count)
+            }
+
+            return ResetExpiryTimelineMarkerGroup(
+                id: cluster[0].date,
+                fraction: fraction,
+                expiryDates: cluster.map(\.date),
+                isNearest: index == 0
+            )
+        }
     }
 
     static func detailText(for snapshot: CodexResetCreditsSnapshot, now: Date) -> String {
@@ -1070,7 +1136,11 @@ private enum ResetExpiryTimeline {
         return "Resets \(QuotaResetDateText.compact(nextExpiryDate, now: now))"
     }
 
-    static func helpText(for snapshot: CodexResetCreditsSnapshot, now: Date) -> String {
+    static func helpText(
+        for snapshot: CodexResetCreditsSnapshot,
+        scale: ResetExpiryTimelineScale,
+        now: Date
+    ) -> String {
         guard let count = snapshot.availableCount else {
             return snapshot.statusText
         }
@@ -1079,80 +1149,215 @@ private enum ResetExpiryTimeline {
             return "\(count) resets available, expiration unavailable"
         }
 
-        return "\(count) resets available, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
+        let knownExpiryCount = expiryDates(for: snapshot, now: now).count
+        let pointText = knownExpiryCount == 1 ? "expiration point" : "expiration points"
+        return "\(count) resets available, \(knownExpiryCount) \(pointText) shown on a \(scale.displayName) timeline, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
+    }
+
+    static func markerTooltipContent(
+        for group: ResetExpiryTimelineMarkerGroup
+    ) -> QuickPanelTooltipContent {
+        let groupedDates = Dictionary(grouping: group.expiryDates, by: { $0 })
+            .sorted { $0.key < $1.key }
+        let lines = groupedDates.map { date, dates in
+            let dateText = date.formatted(date: .abbreviated, time: .shortened)
+            return dates.count == 1 ? dateText : "\(dateText) · \(dates.count) credits"
+        }
+
+        if group.count == 1, let line = lines.first {
+            return QuickPanelTooltipContent(title: "Expires \(line)")
+        }
+
+        return QuickPanelTooltipContent(
+            title: "\(group.count) reset credits expire",
+            details: lines
+        )
+    }
+}
+
+private struct ResetExpiryTimelinePoint: View {
+    @State private var isHovered = false
+
+    let group: ResetExpiryTimelineMarkerGroup
+    let highlightColor: Color
+    let highlightsNearest: Bool
+
+    private var markerDiameter: CGFloat {
+        Self.markerDiameter(for: group)
+    }
+
+    private var markerColor: Color {
+        highlightsNearest && group.isNearest
+            ? highlightColor
+            : Color.secondary.opacity(0.58)
+    }
+
+    static func markerDiameter(for group: ResetExpiryTimelineMarkerGroup) -> CGFloat {
+        if group.count > 1 {
+            return group.isNearest ? 6 : 5
+        }
+
+        return group.isNearest ? 5 : 4
+    }
+
+    var body: some View {
+        Circle()
+            .fill(markerColor)
+            .frame(width: markerDiameter, height: markerDiameter)
+            .overlay {
+                if group.count > 1 {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.22), lineWidth: 0.7)
+                }
+            }
+            .scaleEffect(isHovered ? 1.8 : 1)
+            .shadow(
+                color: markerColor.opacity(isHovered ? 0.22 : 0),
+                radius: isHovered ? 2 : 0
+            )
+            .frame(width: 14, height: 14)
+            .contentShape(Circle())
+            .overlay(alignment: .bottomTrailing) {
+                if isHovered {
+                    QuickPanelTooltip(
+                        content: ResetExpiryTimeline.markerTooltipContent(for: group)
+                    )
+                    .offset(y: -20)
+                    .transition(
+                        .opacity.combined(
+                            with: .scale(scale: 0.96, anchor: .bottomTrailing)
+                        )
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .zIndex(isHovered ? 20 : 0)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.14), value: isHovered)
     }
 }
 
 private struct ResetExpiryTimelineRing: View {
-    let snapshot: CodexResetCreditsSnapshot
-    let scale: ResetExpiryTimelineScale
-    let now: Date
+    private static let lineWidth: CGFloat = 5
+    private static let gapAngle = 40.0
+    private static let startAngle = 90.0 + gapAngle / 2
+    private static let sweepAngle = 360.0 - gapAngle
+    private static let arcFraction = CGFloat(sweepAngle / 360)
+    private static let markerSpacing: CGFloat = 10
 
-    var body: some View {
-        let nextExpiryDate = ResetExpiryTimeline.nextExpiryDate(for: snapshot, now: now)
-        let urgencyColor = ResetExpiryTimeline.urgencyColor(for: nextExpiryDate, now: now)
-        let fraction = nextExpiryDate.map { scale.fraction(until: $0, now: now) }
-
-        ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.14), lineWidth: 5)
-                .padding(2)
-
-            if let fraction {
-                Circle()
-                    .trim(from: 1 - fraction, to: 1)
-                    .stroke(
-                        urgencyColor,
-                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-                    .padding(2)
-            }
-
-            Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
-                .font(StatusPanelTypography.secondaryEmphasized)
-                .foregroundStyle(
-                    snapshot.availableCount == nil
-                        ? Color.secondary
-                        : urgencyColor
-                )
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-    }
-}
-
-private struct ResetExpiryTimelineBar: View {
     let snapshot: CodexResetCreditsSnapshot
     let scale: ResetExpiryTimelineScale
     let now: Date
 
     var body: some View {
         GeometryReader { proxy in
-            let nextExpiryDate = ResetExpiryTimeline.nextExpiryDate(for: snapshot, now: now)
-            let urgencyColor = ResetExpiryTimeline.urgencyColor(for: nextExpiryDate, now: now)
-            let fraction = nextExpiryDate.map { scale.fraction(until: $0, now: now) }
+            let radius = max(0, min(proxy.size.width, proxy.size.height) / 2)
+            let circumference = max(1, radius * 2 * .pi)
+            let arcLength = max(1, circumference * Self.arcFraction)
+            let markerGroups = ResetExpiryTimeline.markerGroups(
+                for: snapshot,
+                scale: scale,
+                now: now,
+                minimumFractionSpacing: Self.markerSpacing / arcLength
+            )
+
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: Self.arcFraction)
+                    .stroke(
+                        Color.secondary.opacity(0.14),
+                        style: StrokeStyle(
+                            lineWidth: Self.lineWidth,
+                            lineCap: .round
+                        )
+                    )
+                    .rotationEffect(.degrees(Self.startAngle))
+
+                ForEach(markerGroups) { group in
+                    ResetExpiryTimelinePoint(
+                        group: group,
+                        highlightColor: .red,
+                        highlightsNearest: true
+                    )
+                    .position(
+                        markerPosition(
+                            fraction: group.fraction,
+                            size: proxy.size,
+                            radius: radius
+                        )
+                    )
+                }
+
+                Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
+                    .font(StatusPanelTypography.secondaryEmphasized)
+                    .foregroundStyle(
+                        snapshot.availableCount == nil
+                            ? Color.secondary
+                            : Color.primary
+                    )
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func markerPosition(fraction: CGFloat, size: CGSize, radius: CGFloat) -> CGPoint {
+        let angle = (
+            Self.startAngle
+                + Double(fraction) * Self.sweepAngle
+        ) * .pi / 180
+
+        return CGPoint(
+            x: size.width / 2 + CGFloat(cos(angle)) * radius,
+            y: size.height / 2 + CGFloat(sin(angle)) * radius
+        )
+    }
+}
+
+private struct ResetExpiryTimelineBar: View {
+    private static let markerSpacing: CGFloat = 10
+
+    let snapshot: CodexResetCreditsSnapshot
+    let scale: ResetExpiryTimelineScale
+    let now: Date
+
+    var body: some View {
+        GeometryReader { proxy in
+            let markerGroups = ResetExpiryTimeline.markerGroups(
+                for: snapshot,
+                scale: scale,
+                now: now,
+                minimumFractionSpacing: Self.markerSpacing / max(1, proxy.size.width)
+            )
 
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.secondary.opacity(0.14))
                     .frame(height: 4)
 
-                if let fraction {
-                    Capsule()
-                        .fill(urgencyColor)
-                        .frame(
-                            width: max(
-                                2,
-                                proxy.size.width * fraction
-                            ),
-                            height: 4
-                        )
+                ForEach(markerGroups) { group in
+                    ResetExpiryTimelinePoint(
+                        group: group,
+                        highlightColor: .red,
+                        highlightsNearest: true
+                    )
+                    .position(
+                        x: markerX(
+                            fraction: group.fraction,
+                            width: proxy.size.width
+                        ),
+                        y: proxy.size.height / 2
+                    )
                 }
             }
         }
         .frame(height: 8)
         .accessibilityHidden(true)
+    }
+
+    private func markerX(fraction: CGFloat, width: CGFloat) -> CGFloat {
+        min(max(4, width * fraction), max(4, width - 4))
     }
 }
 
@@ -1186,11 +1391,16 @@ private struct ResetCreditsRing: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Reset credits")
             .accessibilityHint("Opens this account's reset credit details in Settings")
-            .accessibilityValue(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
+            .accessibilityValue(
+                ResetExpiryTimeline.helpText(
+                    for: snapshot,
+                    scale: scale,
+                    now: context.date
+                )
+            )
         }
     }
 }
@@ -1220,7 +1430,6 @@ private struct SwitchAccountRow: View {
 
     var body: some View {
         rowContent
-            .help(helpText)
     }
 
     private var rowContent: some View {
@@ -1234,7 +1443,6 @@ private struct SwitchAccountRow: View {
                     .font(StatusPanelTypography.primaryMedium)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(email)
                     .layoutPriority(1)
 
                 if showsInlineWarning {
@@ -1248,7 +1456,10 @@ private struct SwitchAccountRow: View {
                 Spacer(minLength: 4)
 
                 switchAction
-                    .frame(width: 30, height: 30)
+                    .frame(
+                        width: QuickPanelActionMetrics.buttonSize,
+                        height: QuickPanelActionMetrics.buttonSize
+                    )
                     .fixedSize()
             }
 
@@ -1284,24 +1495,36 @@ private struct SwitchAccountRow: View {
                 if isSwitching {
                     ProgressView()
                         .controlSize(.mini)
-                        .frame(width: 12, height: 12)
+                        .frame(
+                            width: QuickPanelActionMetrics.iconSize,
+                            height: QuickPanelActionMetrics.iconSize
+                        )
                 } else {
                     Image(systemName: actionSystemImage)
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 12, height: 12)
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(
+                            width: QuickPanelActionMetrics.iconSize,
+                            height: QuickPanelActionMetrics.iconSize
+                        )
                 }
             }
-            .buttonStyle(QuickPanelIconButtonStyle(size: 30))
+            .buttonStyle(
+                QuickPanelIconButtonStyle(
+                    tooltip: QuickPanelTooltipContent(title: switchTooltipTitle),
+                    tooltipPlacement: .leading
+                )
+            )
             .disabled(isInteractionDisabled)
-            .help(switchActionHelp)
             .accessibilityLabel(switchAccessibilityLabel)
             .accessibilityHint("Makes this the current account")
         } else {
             Image(systemName: status.symbolName)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(status.color)
-                .frame(width: 30, height: 30)
-                .help(status.title)
+                .frame(
+                    width: QuickPanelActionMetrics.buttonSize,
+                    height: QuickPanelActionMetrics.buttonSize
+                )
                 .accessibilityLabel("\(email), \(status.title)")
         }
     }
@@ -1324,16 +1547,12 @@ private struct SwitchAccountRow: View {
         }
     }
 
-    private var switchActionHelp: String {
+    private var switchTooltipTitle: String {
         switch status {
-        case .needsSignIn:
-            return "Sign in again before using this account"
-        case .unknown:
-            return "This account cannot be switched"
         case .refreshFailed:
-            return "Retry switching to this account"
+            return "Retry switch"
         default:
-            return "Switch to \(email)"
+            return "Switch account"
         }
     }
 
@@ -1348,16 +1567,6 @@ private struct SwitchAccountRow: View {
         }
     }
 
-    private var helpText: String {
-        var parts = [email]
-        if status.title != "Ready" && status.title != "Needs refresh" {
-            parts.append(status.title)
-        }
-        if let error = quota.lastError {
-            parts.append("Quota refresh failed: \(error)")
-        }
-        return parts.joined(separator: "\n")
-    }
 }
 
 private struct AccountQuotaMetric: View {
@@ -1389,7 +1598,6 @@ private struct AccountQuotaMetric: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 38, alignment: .top)
-        .help(helpText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label) usage remaining")
         .accessibilityValue(accessibilityValue)
@@ -1427,14 +1635,6 @@ private struct AccountQuotaMetric: View {
         }
 
         return "Resets \(QuotaResetDateText.compact(resetDate))"
-    }
-
-    private var helpText: String {
-        guard let resetDate = displayMeter.resetDate else {
-            return "\(displayMeter.title): \(valueText)"
-        }
-
-        return "\(displayMeter.title): \(valueText) left, resets \(resetDate.formatted(date: .omitted, time: .standard))"
     }
 
     private var accessibilityValue: String {
@@ -1541,11 +1741,16 @@ private struct AccountResetCreditsMetric: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Reset credits")
             .accessibilityHint("Opens this account's reset credit details in Settings")
-            .accessibilityValue(ResetExpiryTimeline.helpText(for: snapshot, now: context.date))
+            .accessibilityValue(
+                ResetExpiryTimeline.helpText(
+                    for: snapshot,
+                    scale: scale,
+                    now: context.date
+                )
+            )
         }
     }
 }

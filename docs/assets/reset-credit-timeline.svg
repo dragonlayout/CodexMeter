@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">Reset credit timeline encoding</title>
+  <desc id="desc">An annotated open ring for the current account and a horizontal bar for another account. The number shows total reset credit inventory, while each timeline plots only the nearest expiry and the weekly reset.</desc>
+  <style>
+    svg {
+      color-scheme: light dark;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --background-color: light-dark(rgb(255 255 255), rgb(24 24 24));
+      --foreground-color: light-dark(rgb(26 28 31), rgb(255 255 255));
+      --muted-color: light-dark(rgb(119 121 124), rgb(164 164 164));
+      --active-color: light-dark(rgb(243 136 59), rgb(245 154 86));
+      --week-color: light-dark(rgb(51 156 255), rgb(131 195 255));
+    }
+    .background { fill: var(--background-color); }
+    .text { fill: var(--foreground-color); }
+    .muted { fill: var(--muted-color); }
+    .track { fill: none; stroke: var(--muted-color); stroke-opacity: .24; stroke-width: 11; stroke-linecap: round; }
+    .active { fill: none; stroke: var(--active-color); stroke-width: 11; stroke-linecap: round; }
+    .credit { fill: var(--muted-color); stroke: var(--background-color); stroke-width: 3; }
+    .nearest { fill: var(--active-color); }
+    .week { fill: var(--week-color); stroke: var(--background-color); stroke-width: 2; }
+    .guide { fill: none; stroke: var(--muted-color); stroke-width: 1.5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .small { font-size: 14px; }
+    .count { font-size: 30px; font-weight: 600; }
+  </style>
+
+  <rect class="background" width="960" height="360" rx="20"/>
+
+  <g aria-label="Current account ring">
+    <text class="text label" x="230" y="38" text-anchor="middle">Current account · ring</text>
+    <text class="muted small" x="230" y="66" text-anchor="middle">Clockwise · future</text>
+
+    <path class="track" d="M207.77 268.08 A65 65 0 1 1 252.23 268.08"/>
+    <path class="active" d="M207.77 268.08 A65 65 0 1 1 281.22 247.02"/>
+
+    <rect class="week" x="166.08" y="173" width="11" height="11" rx="2" transform="rotate(45 171.58 178.5)"/>
+    <circle class="credit nearest" cx="281.22" cy="247.02" r="8"/>
+
+    <text class="text count" x="230" y="219" text-anchor="middle">4</text>
+    <text class="muted small" x="230" y="241" text-anchor="middle">available</text>
+
+    <path class="guide" d="M288 247 L315 225 H305"/>
+    <text class="text label" x="310" y="213">Nearest expiry</text>
+    <text class="muted small" x="310" y="234">colored endpoint</text>
+
+    <path class="guide" d="M171 168 L140 145 H80"/>
+    <text class="muted small" x="78" y="137">Weekly reset</text>
+
+    <text class="text label" x="185" y="292" text-anchor="end">Now</text>
+    <text class="muted small" x="430" y="292" text-anchor="end">Comparison horizon</text>
+  </g>
+
+  <g aria-label="Other account bar">
+    <text class="text label" x="685" y="38" text-anchor="middle">Other account · bar</text>
+    <text class="text label" x="520" y="104">Resets</text>
+    <text class="text count" x="858" y="105" text-anchor="end">4</text>
+
+    <path class="track" d="M520 182 H858"/>
+    <path class="active" d="M520 182 H824.2"/>
+
+    <rect class="week" x="615.9" y="176.5" width="11" height="11" rx="2" transform="rotate(45 621.4 182)"/>
+    <circle class="credit nearest" cx="824.2" cy="182" r="8"/>
+
+    <path class="guide" d="M621.4 172 V140 H580"/>
+    <text class="muted small" x="578" y="134">Weekly reset</text>
+
+    <path class="guide" d="M824.2 194 V226 H790"/>
+    <text class="text label" x="786" y="232" text-anchor="end">Nearest expiry</text>
+
+    <text class="text label" x="520" y="212">Now</text>
+    <text class="muted small" x="858" y="212" text-anchor="end">Comparison horizon</text>
+    <text class="muted small" x="520" y="284">Colored segment ends at the first expiry point.</text>
+    <text class="muted small" x="520" y="309">Hover markers in the app to see exact dates and quota context.</text>
+  </g>
+</svg>

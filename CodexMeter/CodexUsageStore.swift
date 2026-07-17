@@ -168,19 +168,7 @@ struct CodexQuotaSnapshot: Equatable {
     }
 
     func displayResetCredits(now: Date = Date()) -> CodexResetCreditsSnapshot {
-        guard isStale,
-              let nextExpiryDate = resetCredits.nextExpiryDate,
-              nextExpiryDate <= now
-        else {
-            return resetCredits
-        }
-
-        return CodexResetCreditsSnapshot(
-            availableCount: nil,
-            nextExpiryDate: nil,
-            expiryDates: [],
-            statusText: resetCredits.availableCount.map { "Last known: \($0)" } ?? "Awaiting update"
-        )
+        resetCredits.displaySnapshot(at: now)
     }
 }
 
@@ -231,12 +219,14 @@ struct CodexResetCreditsSnapshot: Equatable {
     var availableCount: Int?
     var nextExpiryDate: Date?
     var expiryDates: [Date]
+    var credits: [CodexResetCreditSnapshot]
     var statusText: String
 
     static let signedOut = CodexResetCreditsSnapshot(
         availableCount: nil,
         nextExpiryDate: nil,
         expiryDates: [],
+        credits: [],
         statusText: "Sign in to load"
     )
 
@@ -244,6 +234,7 @@ struct CodexResetCreditsSnapshot: Equatable {
         availableCount: nil,
         nextExpiryDate: nil,
         expiryDates: [],
+        credits: [],
         statusText: "Not loaded"
     )
 
@@ -251,8 +242,66 @@ struct CodexResetCreditsSnapshot: Equatable {
         availableCount: nil,
         nextExpiryDate: nil,
         expiryDates: [],
+        credits: [],
         statusText: "Not supported"
     )
+
+    func displaySnapshot(at now: Date = Date()) -> CodexResetCreditsSnapshot {
+        let knownNextExpiryDate = nextExpiryDate
+            ?? credits.map(\.expiresAt).min()
+            ?? expiryDates.min()
+
+        guard let knownNextExpiryDate, knownNextExpiryDate <= now else {
+            return self
+        }
+
+        let futureCredits = credits
+            .filter { $0.expiresAt > now }
+            .sorted { $0.expiresAt < $1.expiresAt }
+        let futureExpiryDates: [Date]
+        if futureCredits.isEmpty {
+            futureExpiryDates = expiryDates
+                .filter { $0 > now }
+                .sorted()
+        } else {
+            futureExpiryDates = futureCredits.map(\.expiresAt)
+        }
+
+        return CodexResetCreditsSnapshot(
+            availableCount: nil,
+            nextExpiryDate: futureExpiryDates.first,
+            expiryDates: futureExpiryDates,
+            credits: futureCredits,
+            statusText: availableCount.map { "Last known: \($0)" } ?? statusText
+        )
+    }
+}
+
+struct CodexResetCreditSnapshot: Equatable {
+    var grantedAt: Date?
+    var expiresAt: Date
+
+    func remainingLifetimeFraction(at now: Date) -> Double? {
+        guard let grantedAt else {
+            return nil
+        }
+
+        let lifetime = expiresAt.timeIntervalSince(grantedAt)
+        guard lifetime > 0 else {
+            return nil
+        }
+
+        return max(0, min(1, expiresAt.timeIntervalSince(now) / lifetime))
+    }
+
+    var lifetime: TimeInterval? {
+        guard let grantedAt else {
+            return nil
+        }
+
+        let value = expiresAt.timeIntervalSince(grantedAt)
+        return value > 0 ? value : nil
+    }
 }
 
 @MainActor
@@ -339,6 +388,12 @@ final class CodexQuotaStore: ObservableObject {
                 availableCount: $0.availableCount,
                 nextExpiryDate: $0.nextExpiryDate,
                 expiryDates: $0.expiryDates,
+                credits: $0.credits.map {
+                    CodexResetCreditSnapshot(
+                        grantedAt: $0.grantedAt,
+                        expiresAt: $0.expiresAt
+                    )
+                },
                 statusText: "\($0.availableCount) available"
             )
         } ?? .pending
@@ -393,6 +448,7 @@ final class CodexQuotaStore: ObservableObject {
                 availableCount: nil,
                 nextExpiryDate: nil,
                 expiryDates: [],
+                credits: [],
                 statusText: statusText
             ),
             planType: nil,

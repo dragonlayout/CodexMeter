@@ -113,7 +113,6 @@ struct StatusPanelView: View {
 
                 QuotaSummaryCard(
                     snapshot: quotaStore.snapshot,
-                    resetExpiryScale: resetExpiryScale,
                     onOpenResetDetails: { onOpenAccountResetDetails(activeAccount.id) }
                 )
             } else {
@@ -134,7 +133,6 @@ struct StatusPanelView: View {
                                 planColumnWidth: otherAccountPlanColumnWidth,
                                 email: CodexAccountDisplay.email(for: account),
                                 quota: quota,
-                                resetExpiryScale: resetExpiryScale,
                                 status: switchStatus(for: account),
                                 isSwitching: appCoordinator.switchingAccountID == account.id,
                                 isInteractionDisabled: appCoordinator.isSwitching,
@@ -447,21 +445,6 @@ struct StatusPanelView: View {
             let plan = CodexAccountDisplay.plan(for: account, quotaPlan: quota.planType)
             return max(width, PlanBadge.preferredWidth(for: plan))
         }
-    }
-
-    private var resetExpiryScale: ResetExpiryTimelineScale {
-        let now = Date()
-        let snapshots = [quotaStore.snapshot.displayResetCredits()] + otherAccounts.map {
-            quotaSnapshot(for: $0).displayResetCredits()
-        }
-        let expiryDates = snapshots.flatMap {
-            ResetExpiryTimeline.expiryDates(for: $0, now: now)
-        }
-
-        return ResetExpiryTimelineScale.adaptive(
-            expiryDates: expiryDates,
-            now: now
-        )
     }
 
     private func quotaSnapshot(for account: CodexAccount) -> CodexQuotaSnapshot {
@@ -876,7 +859,6 @@ private struct QuickPanelTooltip: View {
 
 private struct QuotaSummaryCard: View {
     let snapshot: CodexQuotaSnapshot
-    let resetExpiryScale: ResetExpiryTimelineScale
     let onOpenResetDetails: () -> Void
 
     var body: some View {
@@ -897,8 +879,9 @@ private struct QuotaSummaryCard: View {
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.fiveHourMeter))
                 QuotaUsageRing(meter: snapshot.displayMeter(snapshot.weeklyMeter))
                 ResetCreditsRing(
-                    snapshot: snapshot.displayResetCredits(),
-                    scale: resetExpiryScale,
+                    snapshot: snapshot.resetCredits,
+                    weeklyMeter: snapshot.displayMeter(snapshot.weeklyMeter),
+                    weeklyMeterIsFresh: !snapshot.isStale,
                     onOpenResetDetails: onOpenResetDetails
                 )
             }
@@ -1024,73 +1007,117 @@ private struct QuotaUsageRing: View {
 }
 
 private struct ResetExpiryTimelineScale: Equatable {
+    private static let hour: TimeInterval = 60 * 60
     private static let day: TimeInterval = 24 * 60 * 60
-    private static let week: TimeInterval = 7 * day
     private static let month: TimeInterval = 30 * day
-    private static let quarter: TimeInterval = 90 * day
+    private static let eventEndFraction = 0.90
 
     let duration: TimeInterval
 
-    static func adaptive(expiryDates: [Date], now: Date = Date()) -> ResetExpiryTimelineScale {
-        let furthestInterval = expiryDates
+    static func comparison(
+        snapshot: CodexResetCreditsSnapshot,
+        weeklyMeter: CodexQuotaMeterSnapshot,
+        now: Date = Date()
+    ) -> ResetExpiryTimelineScale {
+        let eventDates = [
+            ResetExpiryTimeline.nextExpiryDate(for: snapshot, now: now),
+            weeklyMeter.resetDate
+        ]
+        .compactMap { $0 }
+        let laterEventInterval = eventDates
             .map { $0.timeIntervalSince(now) }
             .filter { $0 > 0 }
-            .max() ?? day
+            .max()
 
-        if furthestInterval <= day {
-            return ResetExpiryTimelineScale(duration: day)
+        guard let laterEventInterval else {
+            return ResetExpiryTimelineScale(duration: Self.month)
         }
 
-        if furthestInterval <= week {
-            return ResetExpiryTimelineScale(duration: week)
-        }
-
-        if furthestInterval <= month {
-            return ResetExpiryTimelineScale(duration: month)
-        }
-
-        return ResetExpiryTimelineScale(duration: quarter)
+        return ResetExpiryTimelineScale(
+            duration: max(Self.hour, laterEventInterval / Self.eventEndFraction)
+        )
     }
 
-    func fraction(until date: Date, now: Date) -> CGFloat {
-        CGFloat(max(0, min(1, date.timeIntervalSince(now) / duration)))
+    func visibleFraction(until date: Date, now: Date) -> CGFloat? {
+        let interval = date.timeIntervalSince(now)
+        guard interval >= 0, interval <= duration else {
+            return nil
+        }
+
+        return CGFloat(interval / duration)
     }
 
     var displayName: String {
-        switch duration {
-        case Self.day:
-            return "24 hours"
-        case Self.week:
-            return "7 days"
-        case Self.month:
-            return "30 days"
-        default:
-            return "90 days"
+        if duration < Self.day {
+            let hours = max(1, Int((duration / Self.hour).rounded()))
+            return hours == 1 ? "1 hour" : "\(hours) hours"
         }
+
+        let days = max(1, Int((duration / Self.day).rounded()))
+        return days == 1 ? "24 hours" : "\(days) days"
     }
 }
 
 private struct ResetExpiryTimelineMarkerGroup: Identifiable {
     let id: Date
     let fraction: CGFloat
-    let expiryDates: [Date]
+    let credits: [CodexResetCreditSnapshot]
     let isNearest: Bool
 
     var count: Int {
-        expiryDates.count
+        credits.count
+    }
+
+    var expiryDates: [Date] {
+        credits.map(\.expiresAt)
+    }
+}
+
+private enum ResetCreditUrgency {
+    case safe
+    case attention
+    case critical
+    case unavailable
+
+    var color: Color {
+        switch self {
+        case .safe:
+            return .green
+        case .attention:
+            return .orange
+        case .critical:
+            return .red
+        case .unavailable:
+            return .secondary
+        }
     }
 }
 
 private enum ResetExpiryTimeline {
-    private static let day: TimeInterval = 24 * 60 * 60
+    private static let week: TimeInterval = 7 * 24 * 60 * 60
 
-    static func expiryDates(for snapshot: CodexResetCreditsSnapshot, now: Date) -> [Date] {
+    static func credits(
+        for snapshot: CodexResetCreditsSnapshot,
+        now: Date
+    ) -> [CodexResetCreditSnapshot] {
+        let futureCredits = snapshot.credits
+            .filter { $0.expiresAt > now }
+            .sorted { $0.expiresAt < $1.expiresAt }
+
+        if !futureCredits.isEmpty {
+            return futureCredits
+        }
+
         let futureDates = snapshot.expiryDates
-            .filter({ $0 > now })
+            .filter { $0 > now }
             .sorted()
-
         if !futureDates.isEmpty {
-            return futureDates
+            return futureDates.map {
+                CodexResetCreditSnapshot(
+                    grantedAt: nil,
+                    expiresAt: $0
+                )
+            }
         }
 
         guard let nextExpiryDate = snapshot.nextExpiryDate,
@@ -1099,56 +1126,109 @@ private enum ResetExpiryTimeline {
             return []
         }
 
+        return [
+            CodexResetCreditSnapshot(
+                grantedAt: nil,
+                expiresAt: nextExpiryDate
+            )
+        ]
+    }
+
+    static func expiryDates(for snapshot: CodexResetCreditsSnapshot, now: Date) -> [Date] {
+        let futureDates = credits(for: snapshot, now: now).map(\.expiresAt)
+
+        guard futureDates.isEmpty,
+              let nextExpiryDate = snapshot.nextExpiryDate,
+              nextExpiryDate > now
+        else {
+            return futureDates
+        }
+
         return [nextExpiryDate]
     }
 
+    static func nextCredit(
+        for snapshot: CodexResetCreditsSnapshot,
+        now: Date
+    ) -> CodexResetCreditSnapshot? {
+        credits(for: snapshot, now: now).first
+    }
+
     static func nextExpiryDate(for snapshot: CodexResetCreditsSnapshot, now: Date) -> Date? {
-        expiryDates(for: snapshot, now: now).first
+        nextCredit(for: snapshot, now: now)?.expiresAt
+            ?? expiryDates(for: snapshot, now: now).first
+    }
+
+    static func urgency(
+        for snapshot: CodexResetCreditsSnapshot,
+        weeklyMeter: CodexQuotaMeterSnapshot,
+        weeklyMeterIsFresh: Bool,
+        now: Date
+    ) -> ResetCreditUrgency {
+        guard let nearestCredit = nextCredit(for: snapshot, now: now) else {
+            return .unavailable
+        }
+
+        let lifetimeRemaining = nearestCredit.remainingLifetimeFraction(at: now)
+
+        guard let weeklyResetDate = weeklyMeter.resetDate,
+              weeklyResetDate > now
+        else {
+            return lifetimeRemaining.map { $0 < 0.20 ? .attention : .unavailable }
+                ?? .unavailable
+        }
+
+        let expiresBeforeWeeklyReset = nearestCredit.expiresAt <= weeklyResetDate
+        if expiresBeforeWeeklyReset,
+           weeklyMeterIsFresh,
+           let weeklyRemainingPercent = weeklyMeter.remainingPercent
+        {
+            let weeklyTimeRemaining = max(
+                0,
+                min(1, weeklyResetDate.timeIntervalSince(now) / Self.week)
+            )
+            let weeklyQuotaRemaining = Double(
+                max(0, min(100, weeklyRemainingPercent))
+            ) / 100
+
+            if weeklyQuotaRemaining < weeklyTimeRemaining {
+                return .critical
+            }
+        }
+
+        if expiresBeforeWeeklyReset || lifetimeRemaining.map({ $0 < 0.20 }) == true {
+            return .attention
+        }
+
+        return lifetimeRemaining == nil ? .unavailable : .safe
     }
 
     static func markerGroups(
         for snapshot: CodexResetCreditsSnapshot,
         scale: ResetExpiryTimelineScale,
-        now: Date,
-        minimumFractionSpacing: CGFloat
+        now: Date
     ) -> [ResetExpiryTimelineMarkerGroup] {
-        let points = expiryDates(for: snapshot, now: now).map {
-            (date: $0, fraction: scale.fraction(until: $0, now: now))
-        }
-
-        guard !points.isEmpty else {
+        let futureCredits = credits(for: snapshot, now: now)
+        guard let nearestCredit = futureCredits.first,
+              let fraction = scale.visibleFraction(
+                  until: nearestCredit.expiresAt,
+                  now: now
+              )
+        else {
             return []
         }
 
-        let spacing = max(0, minimumFractionSpacing)
-        var clusters: [[(date: Date, fraction: CGFloat)]] = []
-
-        for point in points {
-            if let firstPoint = clusters.last?.first,
-               point.fraction - firstPoint.fraction <= spacing
-            {
-                clusters[clusters.count - 1].append(point)
-            } else {
-                clusters.append([point])
-            }
-        }
-
-        return clusters.enumerated().map { index, cluster in
-            let fraction: CGFloat
-            if index == 0 {
-                fraction = cluster[0].fraction
-            } else {
-                fraction = cluster.reduce(CGFloat.zero) { $0 + $1.fraction }
-                    / CGFloat(cluster.count)
-            }
-
-            return ResetExpiryTimelineMarkerGroup(
-                id: cluster[0].date,
+        let nearestCredits = Array(
+            futureCredits.prefix { $0.expiresAt == nearestCredit.expiresAt }
+        )
+        return [
+            ResetExpiryTimelineMarkerGroup(
+                id: nearestCredit.expiresAt,
                 fraction: fraction,
-                expiryDates: cluster.map(\.date),
-                isNearest: index == 0
+                credits: nearestCredits,
+                isNearest: true
             )
-        }
+        ]
     }
 
     static func detailText(for snapshot: CodexResetCreditsSnapshot, now: Date) -> String {
@@ -1156,12 +1236,13 @@ private enum ResetExpiryTimeline {
             return snapshot.availableCount == nil ? snapshot.statusText : "Expiration unavailable"
         }
 
-        return "Resets \(QuotaResetDateText.compact(nextExpiryDate, now: now))"
+        return "Next expiry \(QuotaResetDateText.compact(nextExpiryDate, now: now))"
     }
 
     static func helpText(
         for snapshot: CodexResetCreditsSnapshot,
         scale: ResetExpiryTimelineScale,
+        weeklyMeter: CodexQuotaMeterSnapshot,
         now: Date
     ) -> String {
         guard let count = snapshot.availableCount else {
@@ -1172,19 +1253,30 @@ private enum ResetExpiryTimeline {
             return "\(count) resets available, expiration unavailable"
         }
 
-        let knownExpiryCount = expiryDates(for: snapshot, now: now).count
-        let pointText = knownExpiryCount == 1 ? "expiration point" : "expiration points"
-        return "\(count) resets available, \(knownExpiryCount) \(pointText) shown on a \(scale.displayName) timeline, next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
+        var parts = [
+            "\(count) resets available",
+            "nearest expiration shown on a \(scale.displayName) timeline",
+            "next expires \(nextExpiryDate.formatted(date: .abbreviated, time: .standard))"
+        ]
+
+        if let weeklyResetDate = weeklyMeter.resetDate, weeklyResetDate > now {
+            let weeklyRemaining = weeklyMeter.remainingPercent.map { ", \($0) percent remaining" } ?? ""
+            parts.append(
+                "weekly resets \(weeklyResetDate.formatted(date: .abbreviated, time: .standard))\(weeklyRemaining)"
+            )
+        }
+
+        return parts.joined(separator: ", ")
     }
 
     static func markerTooltipContent(
         for group: ResetExpiryTimelineMarkerGroup
     ) -> QuickPanelTooltipContent {
-        let groupedDates = Dictionary(grouping: group.expiryDates, by: { $0 })
+        let groupedDates = Dictionary(grouping: group.credits, by: \.expiresAt)
             .sorted { $0.key < $1.key }
-        let lines = groupedDates.map { date, dates in
+        let lines = groupedDates.map { date, credits in
             let dateText = date.formatted(date: .abbreviated, time: .shortened)
-            return dates.count == 1 ? dateText : "\(dateText) · \(dates.count) credits"
+            return credits.count == 1 ? dateText : "\(dateText) · \(credits.count) credits"
         }
 
         if group.count == 1, let line = lines.first {
@@ -1194,6 +1286,37 @@ private enum ResetExpiryTimeline {
         return QuickPanelTooltipContent(
             title: "\(group.count) reset credits expire",
             details: lines
+        )
+    }
+
+    static func weeklyTooltipContent(
+        resetDate: Date,
+        remainingPercent: Int?
+    ) -> QuickPanelTooltipContent {
+        let details = remainingPercent.map { ["\($0)% weekly quota remaining"] } ?? []
+        return QuickPanelTooltipContent(
+            title: "Weekly resets \(resetDate.formatted(date: .abbreviated, time: .shortened))",
+            details: details
+        )
+    }
+
+    static func combinedTooltipContent(
+        for group: ResetExpiryTimelineMarkerGroup,
+        resetDate: Date,
+        remainingPercent: Int?
+    ) -> QuickPanelTooltipContent {
+        let creditContent = markerTooltipContent(for: group)
+        let weeklyDate = resetDate.formatted(date: .abbreviated, time: .shortened)
+        var details = [creditContent.title]
+        details.append(contentsOf: creditContent.details)
+        details.append("Weekly resets \(weeklyDate)")
+        if let remainingPercent {
+            details.append("\(remainingPercent)% weekly quota remaining")
+        }
+
+        return QuickPanelTooltipContent(
+            title: "Credit expiry + Weekly reset",
+            details: details
         )
     }
 }
@@ -1217,10 +1340,10 @@ private struct ResetExpiryTimelinePoint: View {
 
     static func markerDiameter(for group: ResetExpiryTimelineMarkerGroup) -> CGFloat {
         if group.count > 1 {
-            return group.isNearest ? 6 : 5
+            return group.isNearest ? 7 : 5
         }
 
-        return group.isNearest ? 5 : 4
+        return group.isNearest ? 7 : 4
     }
 
     var body: some View {
@@ -1228,7 +1351,13 @@ private struct ResetExpiryTimelinePoint: View {
             .fill(markerColor)
             .frame(width: markerDiameter, height: markerDiameter)
             .overlay {
-                if group.count > 1 {
+                if highlightsNearest && group.isNearest {
+                    Circle()
+                        .stroke(
+                            Color(nsColor: .windowBackgroundColor),
+                            lineWidth: 1.6
+                        )
+                } else if group.count > 1 {
                     Circle()
                         .stroke(Color.primary.opacity(0.22), lineWidth: 0.7)
                 }
@@ -1261,29 +1390,166 @@ private struct ResetExpiryTimelinePoint: View {
     }
 }
 
+private struct WeeklyResetTimelineMarker: View {
+    @State private var isHovered = false
+
+    let resetDate: Date
+    let remainingPercent: Int?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+            .fill(Color.accentColor)
+            .frame(width: 6, height: 6)
+            .overlay {
+                RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                    .stroke(
+                        Color(nsColor: .windowBackgroundColor),
+                        lineWidth: 1.4
+                    )
+            }
+            .rotationEffect(.degrees(45))
+            .scaleEffect(isHovered ? 1.4 : 1)
+            .shadow(
+                color: Color.accentColor.opacity(isHovered ? 0.24 : 0),
+                radius: isHovered ? 2 : 0
+            )
+            .frame(width: 12, height: 12)
+            .contentShape(Circle())
+            .overlay(alignment: .bottomTrailing) {
+                if isHovered {
+                    QuickPanelTooltip(content: tooltipContent)
+                        .offset(y: -18)
+                        .transition(
+                            .opacity.combined(
+                                with: .scale(scale: 0.96, anchor: .bottomTrailing)
+                            )
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .zIndex(isHovered ? 30 : 10)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+    }
+
+    private var tooltipContent: QuickPanelTooltipContent {
+        ResetExpiryTimeline.weeklyTooltipContent(
+            resetDate: resetDate,
+            remainingPercent: remainingPercent
+        )
+    }
+}
+
+private struct PairedResetTimelineMarker: View {
+    @State private var isHovered = false
+
+    let group: ResetExpiryTimelineMarkerGroup
+    let resetDate: Date
+    let remainingPercent: Int?
+    let creditColor: Color
+
+    private var creditDiameter: CGFloat {
+        ResetExpiryTimelinePoint.markerDiameter(for: group)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                        .stroke(
+                            Color(nsColor: .windowBackgroundColor),
+                            lineWidth: 1.4
+                        )
+                }
+                .rotationEffect(.degrees(45))
+
+            Circle()
+                .fill(creditColor)
+                .frame(width: creditDiameter, height: creditDiameter)
+                .overlay {
+                    Circle()
+                        .stroke(
+                            Color(nsColor: .windowBackgroundColor),
+                            lineWidth: 1.6
+                        )
+                }
+        }
+        .scaleEffect(isHovered ? 1.25 : 1)
+        .shadow(
+            color: creditColor.opacity(isHovered ? 0.22 : 0),
+            radius: isHovered ? 2 : 0
+        )
+        .frame(width: 22, height: 16)
+        .contentShape(Capsule())
+        .overlay(alignment: .bottomTrailing) {
+            if isHovered {
+                QuickPanelTooltip(
+                    content: ResetExpiryTimeline.combinedTooltipContent(
+                        for: group,
+                        resetDate: resetDate,
+                        remainingPercent: remainingPercent
+                    )
+                )
+                .offset(y: -22)
+                .transition(
+                    .opacity.combined(
+                        with: .scale(scale: 0.96, anchor: .bottomTrailing)
+                    )
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .zIndex(isHovered ? 30 : 10)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.14), value: isHovered)
+    }
+}
+
 private struct ResetExpiryTimelineRing: View {
     private static let lineWidth: CGFloat = 5
     private static let gapAngle = 40.0
     private static let startAngle = 90.0 + gapAngle / 2
     private static let sweepAngle = 360.0 - gapAngle
     private static let arcFraction = CGFloat(sweepAngle / 360)
-    private static let markerSpacing: CGFloat = 10
 
     let snapshot: CodexResetCreditsSnapshot
+    let weeklyMeter: CodexQuotaMeterSnapshot
+    let weeklyMeterIsFresh: Bool
     let scale: ResetExpiryTimelineScale
     let now: Date
 
     var body: some View {
         GeometryReader { proxy in
             let radius = max(0, min(proxy.size.width, proxy.size.height) / 2)
-            let circumference = max(1, radius * 2 * .pi)
-            let arcLength = max(1, circumference * Self.arcFraction)
             let markerGroups = ResetExpiryTimeline.markerGroups(
                 for: snapshot,
                 scale: scale,
-                now: now,
-                minimumFractionSpacing: Self.markerSpacing / arcLength
+                now: now
             )
+            let urgency = ResetExpiryTimeline.urgency(
+                for: snapshot,
+                weeklyMeter: weeklyMeter,
+                weeklyMeterIsFresh: weeklyMeterIsFresh,
+                now: now
+            )
+            let nearestFraction = markerGroups.first?.fraction
+            let weeklyResetDate = weeklyMeter.resetDate
+            let weeklyResetFraction = weeklyResetDate.flatMap {
+                scale.visibleFraction(until: $0, now: now)
+            }
+            let weeklyCollisionID = weeklyResetFraction.flatMap {
+                collidingGroupID(
+                    markerGroups: markerGroups,
+                    weeklyFraction: $0,
+                    size: proxy.size,
+                    radius: radius
+                )
+            }
 
             ZStack {
                 Circle()
@@ -1296,20 +1562,78 @@ private struct ResetExpiryTimelineRing: View {
                         )
                     )
                     .rotationEffect(.degrees(Self.startAngle))
+                    .allowsHitTesting(false)
 
-                ForEach(markerGroups) { group in
-                    ResetExpiryTimelinePoint(
-                        group: group,
-                        highlightColor: .red,
-                        highlightsNearest: true
+                if let nearestFraction {
+                    Circle()
+                        .trim(
+                            from: 0,
+                            to: Self.arcFraction * nearestFraction
+                        )
+                        .stroke(
+                            urgency.color,
+                            style: StrokeStyle(
+                                lineWidth: Self.lineWidth,
+                                lineCap: .round
+                            )
+                        )
+                        .rotationEffect(.degrees(Self.startAngle))
+                        .allowsHitTesting(false)
+                }
+
+                if weeklyCollisionID == nil,
+                   let weeklyResetFraction,
+                   let weeklyResetDate
+                {
+                    WeeklyResetTimelineMarker(
+                        resetDate: weeklyResetDate,
+                        remainingPercent: weeklyMeter.remainingPercent
                     )
                     .position(
                         markerPosition(
-                            fraction: group.fraction,
+                            fraction: weeklyResetFraction,
                             size: proxy.size,
                             radius: radius
                         )
                     )
+                    .zIndex(10)
+                }
+
+                ForEach(markerGroups) { group in
+                    if group.id == weeklyCollisionID,
+                       let weeklyResetDate
+                    {
+                        PairedResetTimelineMarker(
+                            group: group,
+                            resetDate: weeklyResetDate,
+                            remainingPercent: weeklyMeter.remainingPercent,
+                            creditColor: group.isNearest
+                                ? urgency.color
+                                : Color.secondary.opacity(0.58)
+                        )
+                        .position(
+                            markerPosition(
+                                fraction: group.fraction,
+                                size: proxy.size,
+                                radius: radius
+                            )
+                        )
+                        .zIndex(20)
+                    } else {
+                        ResetExpiryTimelinePoint(
+                            group: group,
+                            highlightColor: urgency.color,
+                            highlightsNearest: true
+                        )
+                        .position(
+                            markerPosition(
+                                fraction: group.fraction,
+                                size: proxy.size,
+                                radius: radius
+                            )
+                        )
+                        .zIndex(group.isNearest ? 3 : 2)
+                    }
                 }
 
                 Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
@@ -1336,12 +1660,47 @@ private struct ResetExpiryTimelineRing: View {
             y: size.height / 2 + CGFloat(sin(angle)) * radius
         )
     }
+
+    private func collidingGroupID(
+        markerGroups: [ResetExpiryTimelineMarkerGroup],
+        weeklyFraction: CGFloat,
+        size: CGSize,
+        radius: CGFloat
+    ) -> Date? {
+        let weeklyPosition = markerPosition(
+            fraction: weeklyFraction,
+            size: size,
+            radius: radius
+        )
+        let closest = markerGroups
+            .map { group in
+                let creditPosition = markerPosition(
+                    fraction: group.fraction,
+                    size: size,
+                    radius: radius
+                )
+                return (
+                    id: group.id,
+                    distance: hypot(
+                        creditPosition.x - weeklyPosition.x,
+                        creditPosition.y - weeklyPosition.y
+                    )
+                )
+            }
+            .min { $0.distance < $1.distance }
+
+        guard let closest, closest.distance < 14 else {
+            return nil
+        }
+
+        return closest.id
+    }
 }
 
 private struct ResetExpiryTimelineBar: View {
-    private static let markerSpacing: CGFloat = 10
-
     let snapshot: CodexResetCreditsSnapshot
+    let weeklyMeter: CodexQuotaMeterSnapshot
+    let weeklyMeterIsFresh: Bool
     let scale: ResetExpiryTimelineScale
     let now: Date
 
@@ -1350,51 +1709,154 @@ private struct ResetExpiryTimelineBar: View {
             let markerGroups = ResetExpiryTimeline.markerGroups(
                 for: snapshot,
                 scale: scale,
-                now: now,
-                minimumFractionSpacing: Self.markerSpacing / max(1, proxy.size.width)
+                now: now
             )
+            let urgency = ResetExpiryTimeline.urgency(
+                for: snapshot,
+                weeklyMeter: weeklyMeter,
+                weeklyMeterIsFresh: weeklyMeterIsFresh,
+                now: now
+            )
+            let nearestFraction = markerGroups.first?.fraction
+            let weeklyResetDate = weeklyMeter.resetDate
+            let weeklyResetFraction = weeklyResetDate.flatMap {
+                scale.visibleFraction(until: $0, now: now)
+            }
+            let weeklyCollisionID = weeklyResetFraction.flatMap {
+                collidingGroupID(
+                    markerGroups: markerGroups,
+                    weeklyFraction: $0,
+                    width: proxy.size.width
+                )
+            }
 
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.secondary.opacity(0.14))
                     .frame(height: 4)
+                    .allowsHitTesting(false)
 
-                ForEach(markerGroups) { group in
-                    ResetExpiryTimelinePoint(
-                        group: group,
-                        highlightColor: .red,
-                        highlightsNearest: true
+                if let nearestFraction {
+                    Capsule()
+                        .fill(urgency.color)
+                        .frame(
+                            width: markerX(
+                                fraction: nearestFraction,
+                                width: proxy.size.width
+                            ),
+                            height: 4
+                        )
+                        .allowsHitTesting(false)
+                }
+
+                if weeklyCollisionID == nil,
+                   let weeklyResetFraction,
+                   let weeklyResetDate
+                {
+                    WeeklyResetTimelineMarker(
+                        resetDate: weeklyResetDate,
+                        remainingPercent: weeklyMeter.remainingPercent
                     )
                     .position(
                         x: markerX(
-                            fraction: group.fraction,
+                            fraction: weeklyResetFraction,
                             width: proxy.size.width
                         ),
                         y: proxy.size.height / 2
                     )
+                    .zIndex(10)
+                }
+
+                ForEach(markerGroups) { group in
+                    if group.id == weeklyCollisionID,
+                       let weeklyResetDate
+                    {
+                        PairedResetTimelineMarker(
+                            group: group,
+                            resetDate: weeklyResetDate,
+                            remainingPercent: weeklyMeter.remainingPercent,
+                            creditColor: group.isNearest
+                                ? urgency.color
+                                : Color.secondary.opacity(0.58)
+                        )
+                        .position(
+                            x: markerX(
+                                fraction: group.fraction,
+                                width: proxy.size.width
+                            ),
+                            y: proxy.size.height / 2
+                        )
+                        .zIndex(20)
+                    } else {
+                        ResetExpiryTimelinePoint(
+                            group: group,
+                            highlightColor: urgency.color,
+                            highlightsNearest: true
+                        )
+                        .position(
+                            x: markerX(
+                                fraction: group.fraction,
+                                width: proxy.size.width
+                            ),
+                            y: proxy.size.height / 2
+                        )
+                        .zIndex(group.isNearest ? 3 : 2)
+                    }
                 }
             }
         }
-        .frame(height: 8)
+        .frame(height: 10)
         .accessibilityHidden(true)
     }
 
     private func markerX(fraction: CGFloat, width: CGFloat) -> CGFloat {
         min(max(4, width * fraction), max(4, width - 4))
     }
+
+    private func collidingGroupID(
+        markerGroups: [ResetExpiryTimelineMarkerGroup],
+        weeklyFraction: CGFloat,
+        width: CGFloat
+    ) -> Date? {
+        let weeklyX = markerX(fraction: weeklyFraction, width: width)
+        let closest = markerGroups
+            .map {
+                (
+                    id: $0.id,
+                    distance: abs(markerX(fraction: $0.fraction, width: width) - weeklyX)
+                )
+            }
+            .min { $0.distance < $1.distance }
+
+        guard let closest, closest.distance < 14 else {
+            return nil
+        }
+
+        return closest.id
+    }
 }
 
 private struct ResetCreditsRing: View {
     let snapshot: CodexResetCreditsSnapshot
-    let scale: ResetExpiryTimelineScale
+    let weeklyMeter: CodexQuotaMeterSnapshot
+    let weeklyMeterIsFresh: Bool
     let onOpenResetDetails: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
+            let displaySnapshot = snapshot.displaySnapshot(at: context.date)
+            let scale = ResetExpiryTimelineScale.comparison(
+                snapshot: displaySnapshot,
+                weeklyMeter: weeklyMeter,
+                now: context.date
+            )
+
             Button(action: onOpenResetDetails) {
                 VStack(alignment: .center, spacing: 4) {
                     ResetExpiryTimelineRing(
-                        snapshot: snapshot,
+                        snapshot: displaySnapshot,
+                        weeklyMeter: weeklyMeter,
+                        weeklyMeterIsFresh: weeklyMeterIsFresh,
                         scale: scale,
                         now: context.date
                     )
@@ -1404,7 +1866,7 @@ private struct ResetCreditsRing: View {
                         .font(StatusPanelTypography.secondaryEmphasized)
                         .lineLimit(1)
 
-                    Text(ResetExpiryTimeline.detailText(for: snapshot, now: context.date))
+                    Text(ResetExpiryTimeline.detailText(for: displaySnapshot, now: context.date))
                         .font(StatusPanelTypography.auxiliary)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -1419,8 +1881,9 @@ private struct ResetCreditsRing: View {
             .accessibilityHint("Opens this account's reset credit details in Settings")
             .accessibilityValue(
                 ResetExpiryTimeline.helpText(
-                    for: snapshot,
+                    for: displaySnapshot,
                     scale: scale,
+                    weeklyMeter: weeklyMeter,
                     now: context.date
                 )
             )
@@ -1444,7 +1907,6 @@ private struct SwitchAccountRow: View {
     let planColumnWidth: CGFloat
     let email: String
     let quota: CodexQuotaSnapshot
-    let resetExpiryScale: ResetExpiryTimelineScale
     let status: AccountSwitchStatus
     let isSwitching: Bool
     let isInteractionDisabled: Bool
@@ -1502,8 +1964,9 @@ private struct SwitchAccountRow: View {
             AccountQuotaMetric(label: "5h", snapshot: quota, meter: quota.fiveHourMeter)
             AccountQuotaMetric(label: "Week", snapshot: quota, meter: quota.weeklyMeter)
             AccountResetCreditsMetric(
-                snapshot: quota.displayResetCredits(),
-                scale: resetExpiryScale,
+                snapshot: quota.resetCredits,
+                weeklyMeter: quota.displayMeter(quota.weeklyMeter),
+                weeklyMeterIsFresh: !quota.isStale,
                 onOpenResetDetails: onOpenResetDetails
             )
         }
@@ -1723,11 +2186,19 @@ private struct AccountQuotaProgressBar: View {
 
 private struct AccountResetCreditsMetric: View {
     let snapshot: CodexResetCreditsSnapshot
-    let scale: ResetExpiryTimelineScale
+    let weeklyMeter: CodexQuotaMeterSnapshot
+    let weeklyMeterIsFresh: Bool
     let onOpenResetDetails: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
+            let displaySnapshot = snapshot.displaySnapshot(at: context.date)
+            let scale = ResetExpiryTimelineScale.comparison(
+                snapshot: displaySnapshot,
+                weeklyMeter: weeklyMeter,
+                now: context.date
+            )
+
             Button(action: onOpenResetDetails) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1736,10 +2207,10 @@ private struct AccountResetCreditsMetric: View {
 
                         Spacer(minLength: 6)
 
-                        Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
+                        Text(displaySnapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
                             .font(StatusPanelTypography.secondary)
                             .foregroundStyle(
-                                snapshot.availableCount == nil
+                                displaySnapshot.availableCount == nil
                                     ? Color.secondary
                                     : Color.primary
                             )
@@ -1748,12 +2219,14 @@ private struct AccountResetCreditsMetric: View {
                     }
 
                     ResetExpiryTimelineBar(
-                        snapshot: snapshot,
+                        snapshot: displaySnapshot,
+                        weeklyMeter: weeklyMeter,
+                        weeklyMeterIsFresh: weeklyMeterIsFresh,
                         scale: scale,
                         now: context.date
                     )
 
-                    Text(ResetExpiryTimeline.detailText(for: snapshot, now: context.date))
+                    Text(ResetExpiryTimeline.detailText(for: displaySnapshot, now: context.date))
                         .font(StatusPanelTypography.auxiliary)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -1769,8 +2242,9 @@ private struct AccountResetCreditsMetric: View {
             .accessibilityHint("Opens this account's reset credit details in Settings")
             .accessibilityValue(
                 ResetExpiryTimeline.helpText(
-                    for: snapshot,
+                    for: displaySnapshot,
                     scale: scale,
+                    weeklyMeter: weeklyMeter,
                     now: context.date
                 )
             )

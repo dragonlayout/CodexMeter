@@ -19,6 +19,12 @@ struct CodexRemoteResetCreditsSnapshot: Equatable {
     var availableCount: Int
     var nextExpiryDate: Date?
     var expiryDates: [Date]
+    var credits: [CodexRemoteResetCredit]
+}
+
+struct CodexRemoteResetCredit: Equatable {
+    var grantedAt: Date?
+    var expiresAt: Date
 }
 
 enum CodexQuotaServiceError: LocalizedError {
@@ -143,13 +149,29 @@ private extension CodexRemoteQuotaSnapshot {
 private extension CodexRemoteResetCreditsSnapshot {
     static func decode(from data: Data, now: Date = Date()) throws -> CodexRemoteResetCreditsSnapshot {
         let response = try JSONDecoder().decode(ResetCreditsResponse.self, from: data)
-        let available = response.credits.filter { ($0.status ?? "available") == "available" }
-        let expiryDates = available.compactMap(\.expiresAt).filter { $0 > now }.sorted()
+        let available = response.credits.filter {
+            ($0.status ?? "available")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased() == "available"
+        }
+        let credits = available.compactMap { credit -> CodexRemoteResetCredit? in
+            guard let expiresAt = credit.expiresAt, expiresAt > now else {
+                return nil
+            }
+
+            return CodexRemoteResetCredit(
+                grantedAt: credit.grantedAt,
+                expiresAt: expiresAt
+            )
+        }
+        .sorted { $0.expiresAt < $1.expiresAt }
+        let expiryDates = credits.map(\.expiresAt)
 
         return CodexRemoteResetCreditsSnapshot(
             availableCount: response.availableCount ?? available.count,
             nextExpiryDate: expiryDates.first,
-            expiryDates: expiryDates
+            expiryDates: expiryDates,
+            credits: credits
         )
     }
 }
@@ -221,16 +243,19 @@ private struct ResetCreditsResponse: Decodable {
 
 private struct ResetCreditResponse: Decodable {
     var status: String?
+    var grantedAt: Date?
     var expiresAt: Date?
 
     enum CodingKeys: String, CodingKey {
         case status
+        case grantedAt = "granted_at"
         case expiresAt = "expires_at"
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         status = try container.decodeIfPresent(String.self, forKey: .status)
+        grantedAt = Self.decodeDate(container, key: .grantedAt)
         expiresAt = Self.decodeDate(container, key: .expiresAt)
     }
 

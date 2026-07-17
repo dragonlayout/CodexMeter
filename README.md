@@ -56,6 +56,16 @@ The current Xcode project is configured with a macOS 26.5 deployment target. If 
 - Use `Add Account` to open the ChatGPT login flow in your browser and save the account after login.
 - Use `Switch` to write the selected account to `~/.codex/auth.json`. Restart any running Codex clients after switching.
 
+## Reset credit timeline
+
+[![Annotated reset credit ring and bar](docs/assets/reset-credit-timeline.svg)](docs/reset-credit-timeline.html)
+
+The number is the total available reset-credit count, while the compact timeline plots only the nearest expiration and the Weekly quota reset. Each account uses its own comparison window: it starts now and ends shortly after the later of those two events. The open ring progresses clockwise from its lower-left opening; the bar moves from left to right. The colored segment ends at the nearest expiration, and the diamond sits on the track at the Weekly reset. The credit's full lifetime affects urgency color and tooltip details, not timeline length. Later credits remain available in the Settings detail list. The compact app UI omits the explanatory labels shown above; hover the credit point or Weekly marker for exact details. The diagram shows the orange attention state as an example.
+
+The nearest credit is red when it expires no later than the Weekly reset and Weekly quota is being consumed faster than the remaining time in that window. It is orange when it expires no later than the Weekly reset or has less than 20% of its own lifetime remaining. Otherwise it is green when the Weekly reset context is known, and gray when the required context is unavailable.
+
+[Open the annotated HTML explanation](docs/reset-credit-timeline.html) (download or open it locally if GitHub shows the file source).
+
 ## Local Data
 
 CodexMeter uses the following local paths:

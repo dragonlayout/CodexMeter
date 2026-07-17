@@ -1220,19 +1220,19 @@ private struct SettingsResetCreditsCard: View {
             if isExpanded {
                 Divider()
 
-                if snapshot.expiryDates.isEmpty {
+                if knownCredits.isEmpty {
                     SettingsResetCreditRow(
                         title: "Reset credits",
                         detail: expiryFallbackText
                     )
                 } else {
-                    ForEach(Array(snapshot.expiryDates.enumerated()), id: \.offset) { index, expiryDate in
+                    ForEach(Array(knownCredits.enumerated()), id: \.offset) { index, credit in
                         SettingsResetCreditRow(
                             title: "Usage limit reset",
-                            detail: "Expires \(SettingsQuotaDateText.compact(expiryDate))"
+                            detail: creditDetail(credit)
                         )
 
-                        if index < snapshot.expiryDates.count - 1 || additionalCreditCount > 0 {
+                        if index < knownCredits.count - 1 || additionalCreditCount > 0 {
                             Divider()
                         }
                     }
@@ -1262,7 +1262,31 @@ private struct SettingsResetCreditsCard: View {
     }
 
     private var additionalCreditCount: Int {
-        max(0, (snapshot.availableCount ?? 0) - snapshot.expiryDates.count)
+        max(0, (snapshot.availableCount ?? 0) - knownCredits.count)
+    }
+
+    private var knownCredits: [CodexResetCreditSnapshot] {
+        if !snapshot.credits.isEmpty {
+            return snapshot.credits.sorted { $0.expiresAt < $1.expiresAt }
+        }
+
+        return snapshot.expiryDates
+            .sorted()
+            .map {
+                CodexResetCreditSnapshot(
+                    grantedAt: nil,
+                    expiresAt: $0
+                )
+            }
+    }
+
+    private func creditDetail(_ credit: CodexResetCreditSnapshot) -> String {
+        let expiryText = "Expires \(SettingsQuotaDateText.compact(credit.expiresAt))"
+        guard let grantedAt = credit.grantedAt else {
+            return expiryText
+        }
+
+        return "Granted \(SettingsQuotaDateText.compact(grantedAt)) · \(expiryText)"
     }
 
     private var expiryFallbackText: String {

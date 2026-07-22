@@ -129,14 +129,21 @@ private extension CodexRemoteQuotaSnapshot {
         let secondaryWindow = response.rateLimit.secondaryWindow
         let windows = [primaryWindow, secondaryWindow].compactMap { $0 }
 
-        var fiveHourWindow = windows.first { $0.limitWindowSeconds == 18_000 }
-        var weeklyWindow = windows.first { $0.limitWindowSeconds == 604_800 }
+        var fiveHourIndex = windows.firstIndex { $0.limitWindowSeconds == 18_000 }
+        var weeklyIndex = windows.firstIndex { $0.limitWindowSeconds == 604_800 }
 
-        // Preserve compatibility with older payloads that did not include a window duration.
-        if windows.allSatisfy({ $0.limitWindowSeconds == nil }) {
-            fiveHourWindow = primaryWindow
-            weeklyWindow = secondaryWindow
+        // Prefer explicit durations, then fall back to the API's primary/secondary order.
+        // This keeps a short-window quota visible when the server changes its duration
+        // instead of treating every non-18,000-second window as unavailable.
+        if fiveHourIndex == nil {
+            fiveHourIndex = windows.indices.first { $0 != weeklyIndex }
         }
+        if weeklyIndex == nil {
+            weeklyIndex = windows.indices.reversed().first { $0 != fiveHourIndex }
+        }
+
+        let fiveHourWindow = fiveHourIndex.map { windows[$0] }
+        let weeklyWindow = weeklyIndex.map { windows[$0] }
 
         return CodexRemoteQuotaSnapshot(
             planType: response.planType,

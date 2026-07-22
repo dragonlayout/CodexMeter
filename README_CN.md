@@ -60,9 +60,9 @@ Token 与账号信息只保存在本机 JSON 文件中，但它们属于敏感�
 
 [![带标识的 Reset credit 环形圈与进度条](docs/assets/reset-credit-timeline.svg)](docs/reset-credit-timeline.html)
 
-数字表示当前可用 Reset credits 总数，紧凑时间轴只绘制最近到期的 credit 与 Weekly 配额重置时间。每个账号使用自己的比较窗口：从当前时间开始，到两个事件中较晚者之后留少量尾部空间。开口圆环从左下端开始沿顺时针推进，进度条从左向右；彩色段终点是最近到期的 credit，Weekly reset 菱形直接位于轨道上。credit 的完整生命周期只参与紧迫度颜色和 tooltip，不决定时间轴总长度；其余 credits 仍可在 Settings 详情列表中查看。应用内不显示上图中的解释文字；鼠标悬停在 credit 点或 Weekly 标记上可查看准确详情。图中以橙色注意状态为例。
+数字表示当前可用 Reset credits 总数，紧凑时间轴只绘制最近到期的 credit 与 Weekly 配额重置时间。每个账号使用自己的比较窗口：从当前时间开始，到两个事件中较晚者之后留少量尾部空间。开口圆环从左下端开始沿顺时针推进，进度条从左向右；彩色段终点是最近到期的 credit，Weekly reset 菱形直接位于轨道上。credit 的完整生命周期只参与紧迫度颜色，不决定时间轴总长度；其余 credits 仍可在 Settings 详情列表中查看。应用内不显示上图中的解释文字；鼠标悬停在 credit 点或 Weekly 标记上可分别查看各自的准确时间。图中以橙色注意状态为例。
 
-当最近 credit 不晚于 Weekly reset 到期，而且 Weekly 配额消耗速度快于当前周期剩余时间时显示红色；当 credit 不晚于 Weekly reset 到期，或自身生命周期剩余不足 20% 时显示橙色；Weekly 上下文完整且没有上述风险时显示绿色；缺少必要上下文时显示灰色。
+当最近 credit 不晚于 Weekly reset 到期，而且 Weekly 配额消耗速度快于当前周期剩余时间时显示红色；自身生命周期剩余不足 20% 时显示橙色；Weekly 上下文完整且没有上述风险时显示绿色；缺少必要上下文时显示灰色。
 
 [打开带标识的 HTML 说明](docs/reset-credit-timeline.html)（如果 GitHub 显示源码，请下载后在本地浏览器打开）。
 

@@ -1196,7 +1196,7 @@ private enum ResetExpiryTimeline {
             }
         }
 
-        if expiresBeforeWeeklyReset || lifetimeRemaining.map({ $0 < 0.20 }) == true {
+        if lifetimeRemaining.map({ $0 < 0.20 }) == true {
             return .attention
         }
 
@@ -1300,25 +1300,6 @@ private enum ResetExpiryTimeline {
         )
     }
 
-    static func combinedTooltipContent(
-        for group: ResetExpiryTimelineMarkerGroup,
-        resetDate: Date,
-        remainingPercent: Int?
-    ) -> QuickPanelTooltipContent {
-        let creditContent = markerTooltipContent(for: group)
-        let weeklyDate = resetDate.formatted(date: .abbreviated, time: .shortened)
-        var details = [creditContent.title]
-        details.append(contentsOf: creditContent.details)
-        details.append("Weekly resets \(weeklyDate)")
-        if let remainingPercent {
-            details.append("\(remainingPercent)% weekly quota remaining")
-        }
-
-        return QuickPanelTooltipContent(
-            title: "Credit expiry + Weekly reset",
-            details: details
-        )
-    }
 }
 
 private struct ResetExpiryTimelinePoint: View {
@@ -1441,75 +1422,6 @@ private struct WeeklyResetTimelineMarker: View {
     }
 }
 
-private struct PairedResetTimelineMarker: View {
-    @State private var isHovered = false
-
-    let group: ResetExpiryTimelineMarkerGroup
-    let resetDate: Date
-    let remainingPercent: Int?
-    let creditColor: Color
-
-    private var creditDiameter: CGFloat {
-        ResetExpiryTimelinePoint.markerDiameter(for: group)
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            RoundedRectangle(cornerRadius: 1.2, style: .continuous)
-                .fill(Color.accentColor)
-                .frame(width: 6, height: 6)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 1.2, style: .continuous)
-                        .stroke(
-                            Color(nsColor: .windowBackgroundColor),
-                            lineWidth: 1.4
-                        )
-                }
-                .rotationEffect(.degrees(45))
-
-            Circle()
-                .fill(creditColor)
-                .frame(width: creditDiameter, height: creditDiameter)
-                .overlay {
-                    Circle()
-                        .stroke(
-                            Color(nsColor: .windowBackgroundColor),
-                            lineWidth: 1.6
-                        )
-                }
-        }
-        .scaleEffect(isHovered ? 1.25 : 1)
-        .shadow(
-            color: creditColor.opacity(isHovered ? 0.22 : 0),
-            radius: isHovered ? 2 : 0
-        )
-        .frame(width: 22, height: 16)
-        .contentShape(Capsule())
-        .overlay(alignment: .bottomTrailing) {
-            if isHovered {
-                QuickPanelTooltip(
-                    content: ResetExpiryTimeline.combinedTooltipContent(
-                        for: group,
-                        resetDate: resetDate,
-                        remainingPercent: remainingPercent
-                    )
-                )
-                .offset(y: -22)
-                .transition(
-                    .opacity.combined(
-                        with: .scale(scale: 0.96, anchor: .bottomTrailing)
-                    )
-                )
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
-        .zIndex(isHovered ? 30 : 10)
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.14), value: isHovered)
-    }
-}
-
 private struct ResetExpiryTimelineRing: View {
     private static let lineWidth: CGFloat = 5
     private static let gapAngle = 40.0
@@ -1542,8 +1454,8 @@ private struct ResetExpiryTimelineRing: View {
             let weeklyResetFraction = weeklyResetDate.flatMap {
                 scale.visibleFraction(until: $0, now: now)
             }
-            let weeklyCollisionID = weeklyResetFraction.flatMap {
-                collidingGroupID(
+            let weeklyCollisionGroup = weeklyResetFraction.flatMap {
+                collidingGroup(
                     markerGroups: markerGroups,
                     weeklyFraction: $0,
                     size: proxy.size,
@@ -1581,8 +1493,7 @@ private struct ResetExpiryTimelineRing: View {
                         .allowsHitTesting(false)
                 }
 
-                if weeklyCollisionID == nil,
-                   let weeklyResetFraction,
+                if let weeklyResetFraction,
                    let weeklyResetDate
                 {
                     WeeklyResetTimelineMarker(
@@ -1590,8 +1501,12 @@ private struct ResetExpiryTimelineRing: View {
                         remainingPercent: weeklyMeter.remainingPercent
                     )
                     .position(
-                        markerPosition(
+                        collisionAdjustedPosition(
                             fraction: weeklyResetFraction,
+                            otherFraction: weeklyCollisionGroup?.fraction,
+                            isBeforeOther: weeklyCollisionGroup.map {
+                                weeklyResetDate < $0.id
+                            } ?? false,
                             size: proxy.size,
                             radius: radius
                         )
@@ -1600,40 +1515,27 @@ private struct ResetExpiryTimelineRing: View {
                 }
 
                 ForEach(markerGroups) { group in
-                    if group.id == weeklyCollisionID,
-                       let weeklyResetDate
-                    {
-                        PairedResetTimelineMarker(
-                            group: group,
-                            resetDate: weeklyResetDate,
-                            remainingPercent: weeklyMeter.remainingPercent,
-                            creditColor: group.isNearest
-                                ? urgency.color
-                                : Color.secondary.opacity(0.58)
+                    let collidesWithWeeklyReset = group.id == weeklyCollisionGroup?.id
+
+                    ResetExpiryTimelinePoint(
+                        group: group,
+                        highlightColor: urgency.color,
+                        highlightsNearest: true
+                    )
+                    .position(
+                        collisionAdjustedPosition(
+                            fraction: group.fraction,
+                            otherFraction: collidesWithWeeklyReset
+                                ? weeklyResetFraction
+                                : nil,
+                            isBeforeOther: weeklyResetDate.map {
+                                group.id <= $0
+                            } ?? true,
+                            size: proxy.size,
+                            radius: radius
                         )
-                        .position(
-                            markerPosition(
-                                fraction: group.fraction,
-                                size: proxy.size,
-                                radius: radius
-                            )
-                        )
-                        .zIndex(20)
-                    } else {
-                        ResetExpiryTimelinePoint(
-                            group: group,
-                            highlightColor: urgency.color,
-                            highlightsNearest: true
-                        )
-                        .position(
-                            markerPosition(
-                                fraction: group.fraction,
-                                size: proxy.size,
-                                radius: radius
-                            )
-                        )
-                        .zIndex(group.isNearest ? 3 : 2)
-                    }
+                    )
+                    .zIndex(group.isNearest ? 3 : 2)
                 }
 
                 Text(snapshot.availableCount.map(String.init) ?? CodexQuotaDisplayText.missingValue)
@@ -1661,12 +1563,38 @@ private struct ResetExpiryTimelineRing: View {
         )
     }
 
-    private func collidingGroupID(
+    private func collisionAdjustedPosition(
+        fraction: CGFloat,
+        otherFraction: CGFloat?,
+        isBeforeOther: Bool,
+        size: CGSize,
+        radius: CGFloat
+    ) -> CGPoint {
+        let position = markerPosition(fraction: fraction, size: size, radius: radius)
+        guard let otherFraction else {
+            return position
+        }
+
+        let middleFraction = (fraction + otherFraction) / 2
+        let angle = (
+            Self.startAngle
+                + Double(middleFraction) * Self.sweepAngle
+        ) * .pi / 180
+        let direction: CGFloat = isBeforeOther ? -1 : 1
+        let separation: CGFloat = 5
+
+        return CGPoint(
+            x: position.x + direction * -CGFloat(sin(angle)) * separation,
+            y: position.y + direction * CGFloat(cos(angle)) * separation
+        )
+    }
+
+    private func collidingGroup(
         markerGroups: [ResetExpiryTimelineMarkerGroup],
         weeklyFraction: CGFloat,
         size: CGSize,
         radius: CGFloat
-    ) -> Date? {
+    ) -> ResetExpiryTimelineMarkerGroup? {
         let weeklyPosition = markerPosition(
             fraction: weeklyFraction,
             size: size,
@@ -1680,7 +1608,7 @@ private struct ResetExpiryTimelineRing: View {
                     radius: radius
                 )
                 return (
-                    id: group.id,
+                    group: group,
                     distance: hypot(
                         creditPosition.x - weeklyPosition.x,
                         creditPosition.y - weeklyPosition.y
@@ -1693,7 +1621,7 @@ private struct ResetExpiryTimelineRing: View {
             return nil
         }
 
-        return closest.id
+        return closest.group
     }
 }
 
@@ -1722,8 +1650,8 @@ private struct ResetExpiryTimelineBar: View {
             let weeklyResetFraction = weeklyResetDate.flatMap {
                 scale.visibleFraction(until: $0, now: now)
             }
-            let weeklyCollisionID = weeklyResetFraction.flatMap {
-                collidingGroupID(
+            let weeklyCollisionGroup = weeklyResetFraction.flatMap {
+                collidingGroup(
                     markerGroups: markerGroups,
                     weeklyFraction: $0,
                     width: proxy.size.width
@@ -1749,8 +1677,7 @@ private struct ResetExpiryTimelineBar: View {
                         .allowsHitTesting(false)
                 }
 
-                if weeklyCollisionID == nil,
-                   let weeklyResetFraction,
+                if let weeklyResetFraction,
                    let weeklyResetDate
                 {
                     WeeklyResetTimelineMarker(
@@ -1758,8 +1685,12 @@ private struct ResetExpiryTimelineBar: View {
                         remainingPercent: weeklyMeter.remainingPercent
                     )
                     .position(
-                        x: markerX(
+                        x: collisionAdjustedMarkerX(
                             fraction: weeklyResetFraction,
+                            otherFraction: weeklyCollisionGroup?.fraction,
+                            isBeforeOther: weeklyCollisionGroup.map {
+                                weeklyResetDate < $0.id
+                            } ?? false,
                             width: proxy.size.width
                         ),
                         y: proxy.size.height / 2
@@ -1768,40 +1699,27 @@ private struct ResetExpiryTimelineBar: View {
                 }
 
                 ForEach(markerGroups) { group in
-                    if group.id == weeklyCollisionID,
-                       let weeklyResetDate
-                    {
-                        PairedResetTimelineMarker(
-                            group: group,
-                            resetDate: weeklyResetDate,
-                            remainingPercent: weeklyMeter.remainingPercent,
-                            creditColor: group.isNearest
-                                ? urgency.color
-                                : Color.secondary.opacity(0.58)
-                        )
-                        .position(
-                            x: markerX(
-                                fraction: group.fraction,
-                                width: proxy.size.width
-                            ),
-                            y: proxy.size.height / 2
-                        )
-                        .zIndex(20)
-                    } else {
-                        ResetExpiryTimelinePoint(
-                            group: group,
-                            highlightColor: urgency.color,
-                            highlightsNearest: true
-                        )
-                        .position(
-                            x: markerX(
-                                fraction: group.fraction,
-                                width: proxy.size.width
-                            ),
-                            y: proxy.size.height / 2
-                        )
-                        .zIndex(group.isNearest ? 3 : 2)
-                    }
+                    let collidesWithWeeklyReset = group.id == weeklyCollisionGroup?.id
+
+                    ResetExpiryTimelinePoint(
+                        group: group,
+                        highlightColor: urgency.color,
+                        highlightsNearest: true
+                    )
+                    .position(
+                        x: collisionAdjustedMarkerX(
+                            fraction: group.fraction,
+                            otherFraction: collidesWithWeeklyReset
+                                ? weeklyResetFraction
+                                : nil,
+                            isBeforeOther: weeklyResetDate.map {
+                                group.id <= $0
+                            } ?? true,
+                            width: proxy.size.width
+                        ),
+                        y: proxy.size.height / 2
+                    )
+                    .zIndex(group.isNearest ? 3 : 2)
                 }
             }
         }
@@ -1813,16 +1731,31 @@ private struct ResetExpiryTimelineBar: View {
         min(max(4, width * fraction), max(4, width - 4))
     }
 
-    private func collidingGroupID(
+    private func collisionAdjustedMarkerX(
+        fraction: CGFloat,
+        otherFraction: CGFloat?,
+        isBeforeOther: Bool,
+        width: CGFloat
+    ) -> CGFloat {
+        let x = markerX(fraction: fraction, width: width)
+        guard otherFraction != nil else {
+            return x
+        }
+
+        let direction: CGFloat = isBeforeOther ? -1 : 1
+        return min(max(4, x + direction * 5), max(4, width - 4))
+    }
+
+    private func collidingGroup(
         markerGroups: [ResetExpiryTimelineMarkerGroup],
         weeklyFraction: CGFloat,
         width: CGFloat
-    ) -> Date? {
+    ) -> ResetExpiryTimelineMarkerGroup? {
         let weeklyX = markerX(fraction: weeklyFraction, width: width)
         let closest = markerGroups
             .map {
                 (
-                    id: $0.id,
+                    group: $0,
                     distance: abs(markerX(fraction: $0.fraction, width: width) - weeklyX)
                 )
             }
@@ -1832,7 +1765,7 @@ private struct ResetExpiryTimelineBar: View {
             return nil
         }
 
-        return closest.id
+        return closest.group
     }
 }
 
